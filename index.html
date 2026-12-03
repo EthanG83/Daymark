@@ -1197,7 +1197,7 @@ body{ text-shadow:var(--text-edge,none) }button,input,select,textarea,.calEvent{
 }
 .agenda-stack-heading h3 { margin: 0; }
 #carry-tasks { display: grid; gap: 8px; }
-#agenda { --pending-card: #a575dc; }
+#agenda { --pending-card: #ef5969; }
 #agenda .agenda-task,
 #agenda .pending-task {
   border: 1px solid var(--line-strong);
@@ -1239,6 +1239,24 @@ body{ text-shadow:var(--text-edge,none) }button,input,select,textarea,.calEvent{
 .card-stack::before { inset-inline: 13px; bottom: 1px; }
 .card-stack::after { inset-inline: 6px; bottom: 7px; }
 #carry-tasks.card-stack { --stack-accent: var(--pending-card); }
+
+.brandicon { filter: url("#daymark-accent"); }
+#agenda .entry.agenda-task {
+  border-inline-start-color: var(--task-color, var(--ink));
+  background: color-mix(in srgb, var(--wash), var(--task-color, var(--ink)) 12%);
+}
+.calEvent {
+  --event-edge: var(--task-color, var(--ink));
+  --event-bg: color-mix(in srgb, #fff, var(--event-edge) 26%);
+}
+.taskrow[data-task-color] {
+  border-inline-start: 4px solid var(--task-color);
+  padding-inline: 8px;
+  background: color-mix(in srgb, var(--wash), var(--task-color) 12%);
+}
+#agenda .entry.dragBefore { box-shadow: 0 -4px var(--ink); }
+#agenda .entry.dragAfter { box-shadow: 0 4px var(--ink); }
+#agenda .hourSlot.dragSlot { outline: 0; box-shadow: inset 0 -4px var(--ink); }
 </style><title>Daymark · Daily planner</title><!-- PDF.js license
 
                                  Apache License
@@ -1755,30 +1773,113 @@ function updateTimer(){let v=timerModel(),now=new Date();$('#clock').textContent
   document.title=state.live?v.count+' · '+v.title+' | Daymark':'Daymark · Daily planner';
   if(mini&&!mini.closed){let el=mini.document.getElementById('minibody');if(el){const html='<small>'+esc(v.label)+'</small><h2>'+esc(v.title)+'</h2><strong>'+esc(v.count)+'</strong>'+v.controls;if(el.dataset.view!==html){el.innerHTML=html;el.dataset.view=html}}}
 }
+const taskColors={Study:'#6da9ff',Personal:'#bd8cff',Break:'#48c99c',Calendar:'#efb65d',Work:'#42bbc9'};
+function taskColor(o){
+ const now=Date.now();
+ if(!o.unscheduled&&o.id!==state.live?.id&&!o.task.allDay&&o.task.category!=='Break'&&o.end<=now&&!completedBy(state,o,now))return '#ef5969';
+ return taskColors[o.task.category]||'var(--ink)';
+}
 function row(o){const done=state.done[o.id],active=state.live?.id===o.id;
   const missed=!active&&!done&&!o.task.allDay&&o.task.category!=='Break'&&o.end<=Date.now()&&!completedBy(state,o,Date.now());
-  return '<div data-start="'+o.start+'" data-end="'+o.end+'" '+('draggable="true" data-occ="'+esc(o.id)+'"')+' class="entry '+(active?'activeentry ':'')+(done?'finished ':'')+'agenda-task'+(missed?' pending-task':'')+'"><span class="when">'+(o.task.allDay?'All day':hm(new Date(o.start)))+'</span><div><strong>'+esc(o.task.title)+'</strong><div class="detail">'+esc(o.task.carryRoot?'Make-up from '+o.task.carryFrom:o.task.goalId?'Daily goal':o.task.category)+' · '+(o.task.allDay?'All day':duration(o.end-o.start))+' · '+(done?'Completed':missed?'Missed':o.task.mode==='flex'?'Flexible':'Fixed time')+'</div></div>'+'<span class="inline">'+(!done&&!active&&!o.task.allDay&&(missed||o.start>Date.now()||state.timerReady?.[o.id]||state.held[o.id]?.left>0)?btn('startEarly','Start now',o.id):'')+(!o.task.allDay?btn('resetTimer','Reset timer',o.id):'')+btn('moveOcc',missed?'Reschedule':'Move',o.id)+btn('details','Details',o.id)+'</span>'+'</div>'}
+  return '<div style="--task-color:'+taskColor(o)+'" data-start="'+o.start+'" data-end="'+o.end+'" '+('draggable="true" data-occ="'+esc(o.id)+'"')+' class="entry '+(active?'activeentry ':'')+(done?'finished ':'')+'agenda-task'+(missed?' pending-task':'')+'"><span class="when">'+(o.task.allDay?'All day':hm(new Date(o.start)))+'</span><div><strong>'+esc(o.task.title)+'</strong><div class="detail">'+esc(o.task.carryRoot?'Make-up from '+o.task.carryFrom:o.task.goalId?'Daily goal':o.task.category)+' · '+(o.task.allDay?'All day':duration(o.end-o.start))+' · '+(done?'Completed':missed?'Missed':o.task.mode==='flex'?'Flexible':'Fixed time')+'</div></div>'+'<span class="inline">'+(!done&&!active&&!o.task.allDay&&(missed||o.start>Date.now()||state.timerReady?.[o.id]||state.held[o.id]?.left>0)?btn('startEarly','Start now',o.id):'')+(!o.task.allDay?btn('resetTimer','Reset timer',o.id):'')+btn('moveOcc',missed?'Reschedule':'Move',o.id)+btn('details','Details',o.id)+'</span>'+'</div>'}
 function dailyBlocks(){
  return state.goals.filter(g=>g.period==='day').map(g=>({id:'goal-'+g.id,goalId:g.id,title:g.name,day:g.startDay||'1970-01-01',time:'00:00',goalTime:g.time||state.settings.begin,placements:g.placements,skipDays:g.skipDays,skipDates:g.skipDates,minutes:g.minutes,category:g.category||'Personal',span:'day',mode:'fixed',repeat:{every:1,unit:'day'}}))
 }
 function agendaOccurrence(d,id){
  const p=dataPlan(d);return p.rows.find(o=>o.id===id)||p.missed.find(o=>o.id===id)
 }
-let draggedId='';
+let draggedId='', dragPoint=null, dragFrame=0, insertion=null;
 const localHM=ms=>{const d=new Date(ms);return [d.getHours(),d.getMinutes()].map(x=>String(x).padStart(2,'0')).join(':')};
-$('#agenda').addEventListener('dragstart',e=>{draggedId=e.target.closest('[data-occ]')?.dataset.occ||'';if(draggedId)e.dataTransfer.setData('text/plain',draggedId)});
-function clearDrag(){document.querySelectorAll('#agenda .dragSlot').forEach(el=>el.classList.remove('dragSlot'))}
-$('#agenda').addEventListener('dragend',()=>{draggedId='';clearDrag()});
-$('#agenda').addEventListener('dragover',e=>{
- const slot=e.target.closest('[data-slot]');if(!draggedId||!slot)return;
- e.preventDefault();e.dataTransfer.dropEffect='move';clearDrag();slot.classList.add('dragSlot')
+const hourStart=ms=>{const d=new Date(ms);d.setMinutes(0,0,0);return +d};
+const timedInHour=(rows,start)=>rows.filter(o=>!o.task.allDay&&o.start>=start&&o.start<start+60*MIN);
+const longTask=o=>!o.task.allDay&&(o.task.minutes>60||o.end-o.start>60*MIN);
+const hasLongTask=(rows,start)=>rows.some(o=>longTask(o)&&o.start<start+60*MIN&&o.end>start);
+function divideHour(tasks,start){
+ if(tasks.length>60)throw Error('An hour can fit up to 60 tasks with one minute each.');
+ return Object.fromEntries(tasks.map((task,index)=>{
+  const offset=Math.round(index*60/tasks.length);
+  const end=Math.round((index+1)*60/tasks.length);
+  return [task.id,{start:start+offset*MIN,minutes:end-offset}];
+ }));
+}
+function agendaDropChanges(rows,task,start,before,dayEnd){
+ const original=rows.find(o=>o.id===task.id&&!o.task.allDay);
+ const source=original?hourStart(original.start):null;
+ const destination=timedInHour(rows,start).filter(o=>o.id!==task.id);
+ const protectedHour=longTask(task)||hasLongTask(rows,start);
+ if(protectedHour&&source===start)throw Error('This hour has a task longer than one hour. Use Move to set a start time without resizing tasks.');
+ const index=destination.findIndex(o=>o.id===before);
+ destination.splice(index<0?destination.length:index,0,task);
+ let changes;
+ if(protectedHour||destination.length===1){
+  const minutes=task.task.allDay?60:(task.end-task.start)/MIN;
+  if(start+minutes*MIN>dayEnd)throw Error('This task would extend past midnight. Choose an earlier hour.');
+  changes={[task.id]:{start,minutes}};
+ }else changes=divideHour(destination,start);
+ if(source!==null&&source!==start&&!longTask(task)&&!hasLongTask(rows,source)){
+  const group=timedInHour(rows,source);
+  if(group.length>1)Object.assign(changes,divideHour(group.filter(o=>o.id!==task.id),source));
+ }
+ return changes;
+}
+function clearDrag(){
+ if(insertion)insertion.node.classList.remove(insertion.mark);
+ insertion=null;
+}
+function markDrop(x,y){
+ const slot=document.elementFromPoint(x,y)?.closest('#agenda [data-slot]');
+ const rows=slot?[...slot.querySelectorAll('[data-occ]')].filter(row=>row.dataset.occ!==draggedId):[];
+ const before=rows.find(row=>{const rect=row.getBoundingClientRect();return y<rect.top+rect.height/2});
+ const node=before||rows.at(-1)||slot;
+ const mark=before?'dragBefore':rows.length?'dragAfter':'dragSlot';
+ if(insertion?.node===node&&insertion?.mark===mark)return;
+ clearDrag();
+ if(node){node.classList.add(mark);insertion={node,mark}}
+}
+function scrollAgendaDrag(){
+ dragFrame=0;
+ if(!draggedId||!dragPoint)return;
+ const {x,y}=dragPoint;
+ const edge=90, bottom=window.innerHeight-edge;
+ const speed=y<edge?-Math.ceil((edge-y)/5):y>bottom?Math.ceil((y-bottom)/5):0;
+ if(speed)window.scrollBy(0,speed);
+ markDrop(x,y);
+ if(speed)dragFrame=requestAnimationFrame(scrollAgendaDrag);
+}
+function finishDrag(){
+ draggedId='';dragPoint=null;clearDrag();
+ if(dragFrame)cancelAnimationFrame(dragFrame);
+ dragFrame=0;
+}
+$('#agenda').addEventListener('dragstart',e=>{
+ draggedId=e.target.closest('[data-occ]')?.dataset.occ||'';
+ if(draggedId){e.dataTransfer.effectAllowed='move';e.dataTransfer.setData('text/plain',draggedId)}
+});
+document.addEventListener('dragend',finishDrag);
+document.addEventListener('dragover',e=>{
+ if(!draggedId)return;
+ dragPoint={x:e.clientX,y:e.clientY};
+ if(!dragFrame)dragFrame=requestAnimationFrame(scrollAgendaDrag);
+ if(e.target.closest('#agenda [data-slot]')){e.preventDefault();e.dataTransfer.dropEffect='move'}
 });
 $('#agenda').addEventListener('drop',guard(async e=>{
- const slot=e.target.closest('[data-slot]');if(!slot||!draggedId)return;
- e.preventDefault();const id=draggedId;draggedId='';clearDrag();
- if(e.target.closest('[data-occ]')?.dataset.occ===id)return;
- const o=agendaOccurrence(day,id);if(!o)return;
- await placeBlock(day,id,Number(slot.dataset.slot),o.task.allDay?60:(o.end-o.start)/MIN,false)
+ const slot=e.target.closest('[data-slot]');
+ if(!draggedId||!slot)return;
+ e.preventDefault();
+ const id=draggedId,start=Number(slot.dataset.slot);
+ markDrop(e.clientX,e.clientY);
+ const before=insertion?.mark==='dragBefore'?insertion.node.dataset.occ:null;
+ finishDrag();
+ const when=day;
+ await transact(s=>{
+  const plan=dataPlan(when), rows=plan.rows;
+  const task=rows.find(o=>o.id===id)||plan.missed.find(o=>o.id===id);
+  if(!task)return;
+  const changes=agendaDropChanges(rows,task,start,before,+shift(date(when),1));
+  Object.assign(s.pins??={},changes);
+ });
+ await tick();
+ msg('Agenda updated.');
 }));
 function moveOccurrence(id,suggested,before){
  const when=day,o=agendaOccurrence(when,id);if(!o)return;
@@ -1948,7 +2049,7 @@ function libraryDates(){
 }
 function libraryEvents(d){const p=dataPlan(d);return [...p.rows,...p.missed.map(o=>({...o,unscheduled:true}))].filter(o=>!o.task.goalId)}
 function eventButton(o,style=''){
- const tones=['#def1e2','#e8e4fa','#dbeaf9','#ffe9d3','#f6dfe7'];const name=o.task.title.split(/\s+/)[0]||o.task.category;style+=';--event-bg:'+tones[[...name].reduce((n,c)=>n+c.charCodeAt(0),0)%tones.length];
+ style+=';--task-color:'+taskColor(o);
  const time=o.unscheduled?'Unscheduled':o.task.allDay?'All day':hm(new Date(o.start));return '<button class="calEvent" style="'+style+'" data-action="edit" data-id="'+esc(o.task.id)+'" title="'+esc(time+' · '+o.task.title)+'">'+esc(time)+' · '+esc(o.task.title)+'</button>'
 }
 function timedColumns(days,groups){
@@ -1963,7 +2064,7 @@ function timedColumns(days,groups){
 }
 function libraryView(){
  const days=libraryDates(),groups=days.map(libraryEvents);
- let body;if(libView==='list'){body=days.map((d,i)=>groups[i].length?'<h3 class="slot">'+esc(formatDate(d,{weekday:'long',month:'short',day:'numeric'}))+'</h3>'+groups[i].map(o=>'<div class="taskrow"><div><strong>'+esc(o.task.title)+'</strong><div class="detail">'+(o.unscheduled?'Unscheduled':o.task.allDay?'All day':hm(new Date(o.start))+' – '+hm(new Date(o.end)))+'</div></div>'+btn('edit','Edit',o.task.id)+'</div>').join(''):'').join('')||'<p class="hint">No tasks in this period.</p>'}
+ let body;if(libView==='list'){body=days.map((d,i)=>groups[i].length?'<h3 class="slot">'+esc(formatDate(d,{weekday:'long',month:'short',day:'numeric'}))+'</h3>'+groups[i].map(o=>'<div class="taskrow" data-task-color style="--task-color:'+taskColor(o)+'"><div><strong>'+esc(o.task.title)+'</strong><div class="detail">'+(o.unscheduled?'Unscheduled':o.task.allDay?'All day':hm(new Date(o.start))+' – '+hm(new Date(o.end)))+'</div></div>'+btn('edit','Edit',o.task.id)+'</div>').join(''):'').join('')||'<p class="hint">No tasks in this period.</p>'}
  else if(libPeriod==='month'){body='<div class="calScroll"><div class="monthGrid">'+['Sun','Mon','Tue','Wed','Thu','Fri','Sat'].map(n=>'<b>'+n+'</b>').join('')+'<div></div>'.repeat(date(days[0]).getDay())+days.map((d,i)=>'<section><strong>'+date(d).getDate()+'</strong>'+groups[i].map(o=>eventButton(o)).join('')+'</section>').join('')+'</div></div>'}
  else body=timedColumns(days,groups);
  return '<div class="panel"><div class="panelhead"><h2>Task library</h2><div class="inline">'+select('Range','libRange',{day:'Daily',week:'Weekly',month:'Monthly'},libPeriod)+select('View','libLayout',{list:'List',calendar:'Calendar'},libView)+'</div></div><div class="inline libControls">'+btn('libPrev','Previous')+btn('libToday','Today')+btn('libNext','Next')+'<input id="libDate" type="date" aria-label="Library date" value="'+day+'">'+btn('allTasks','All saved tasks')+'</div>'+body+'</div>'
@@ -2102,9 +2203,23 @@ function palette(settings){
  const contrast=(Math.max(lum(bg),lum(fg))+.05)/(Math.min(lum(bg),lum(fg))+.05);
  return {'--canvas':bg,'--canvas-text':fg,'--program-text':fg,'--ink':accent,'--teal':accent,'--accent-text':ink(accent),'--surface':mix(bg,edge,.04),'--sidebar':mix(bg,edge,.065),'--wash':mix(bg,edge,.09),'--line':mix(bg,edge,.15),'--line-strong':mix(bg,edge,.25),'--muted':fg,'--text-edge':contrast<3?'0 1px 2px '+ink(fg)+', 0 -1px 2px '+ink(fg):'none','color-scheme':lum(bg)>.179?'light':'dark'}
 }
+const logoTint=document.createElementNS('http://www.w3.org/2000/svg','svg');
+logoTint.setAttribute('aria-hidden','true');
+logoTint.setAttribute('width','0');
+logoTint.setAttribute('height','0');
+logoTint.style.position='absolute';
+logoTint.innerHTML='<filter id="daymark-accent" color-interpolation-filters="sRGB"><feColorMatrix type="matrix"/></filter>';
+document.body.append(logoTint);
+const logoMatrix=logoTint.querySelector('feColorMatrix');
+function tintLogo(accent){
+ const channels=[1,3,5].map(i=>parseInt(accent.slice(i,i+2),16)/255);
+ const matrix=channels.map(c=>c+' 0 0 0 0').join(' ')+' 0 0 0 1 0';
+ if(logoMatrix.getAttribute('values')!==matrix)logoMatrix.setAttribute('values',matrix);
+}
 function applyTheme(){
  const draft=$('#dialog').open&&$('#textColor')?{accent:val('accent'),background:val('background'),textColor:val('textColor')}:state.settings;
  const colors=palette(draft);
+ tintLogo(colors['--ink']);
  for(const doc of [document,mini&&!mini.closed?mini.document:null].filter(Boolean)){
  for(const [name,value] of Object.entries(colors))if(doc.documentElement.style.getPropertyValue(name)!==value)doc.documentElement.style.setProperty(name,value)}
  document.body.classList.toggle('folded',!!state.settings.folded);$('#fold').setAttribute('aria-expanded',String(!state.settings.folded))
