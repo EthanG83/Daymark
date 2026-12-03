@@ -1543,11 +1543,11 @@ function tracked(state,id,mode='focus',now=Date.now()){
 function totals(state,from,to,category='',now=Date.now()){
   const out={focus:0,distraction:0,between:0,break:0};let entries=state.logs;
   if(state.live)entries=entries.concat({...state.live,start:state.live.since,end:Math.min(now,state.live.limit)});
-  for(const l of entries){if(category&&category!==l.category)continue;const field=l.mode==='focus'&&l.category==='Break'?'break':l.mode;out[field]+=Math.max(0,Math.min(to,l.end)-Math.max(from,l.start))}
+  for(const l of entries){if(category&&category!==l.category)continue;const field=l.mode==='between'?'distraction':l.mode==='focus'&&l.category==='Break'?'break':l.mode;out[field]+=Math.max(0,Math.min(to,l.end)-Math.max(from,l.start))}
   return out;
 }
 function debt(state,rows,now=Date.now()){
-  return rows.filter(o=>!o.task.allDay&&!state.done[o.id]).reduce((sum,o)=>{
+  return rows.filter(o=>!o.task.allDay&&o.task.category!=='Break'&&!state.done[o.id]).reduce((sum,o)=>{
     const elapsed=Math.min(o.minutes*MIN, Math.max(0,Math.min(now,o.end)-o.start)+(o.minutes*MIN-(o.end-o.start)));
     return sum+Math.max(0,elapsed-tracked(state,o.id,'focus',now))
   },0);
@@ -1571,7 +1571,7 @@ function reconcile(state,rows,now=Date.now()){
     return true;
   }
   // Keep the current block through overlaps. Auto-start the next available block.
-  let o=active.find(o=>o.id===state.live?.id)||active[0];
+  let o=active.find(o=>o.task.category==='Break'&&o.id===state.live?.id)||active.find(o=>o.task.category==='Break')||active.find(o=>o.id===state.live?.id)||active[0];
   let changed=false;if(state.live&&(!o||o.id!==state.live.id||now>=state.live.limit)){stop(state,now);changed=true}
   if(o&&!state.live){state.live=scheduledSession(state,o,now);changed=true}
   if(o&&!state.live.manual&&state.live.limit!==o.end){state.live.limit=o.end;changed=true}
@@ -1726,12 +1726,26 @@ function clockText(ms){const s=Math.max(0,Math.ceil(ms/1000)),h=Math.floor(s/360
 function empty(icon,title,desc,action,button){return '<div class="empty"><span class="emptybadge"><i data-icon="'+icon+'"></i></span><h3>'+title+'</h3><p>'+desc+'</p>'+(action?'<button class="text" data-action="'+action+'">'+button+'</button>':'')+'</div>'}
 function btn(action,label,id='',cls='smallbtn'){return '<button type="button" class="'+cls+'" data-action="'+action+'" data-id="'+esc(id)+'">'+label+'</button>'}
 function current(){const now=Date.now(),rows=dataPlan(key(new Date())).rows;let o=state.live?.block||rows.find(x=>x.id===state.live?.id);return {now,rows,o,next:rows.find(x=>x.id!==o?.id&&x.start>now&&!x.task.allDay&&!state.done[x.id])}}
+const defaultBreakMinutes=(s=state)=>s.settings.breakMinutes??10;
+function endBreak(s,now){
+ const rest=s.live;
+ if(rest?.mode!=='break')return false;
+ stop(s,now);
+ const task=rest.resume;
+ if(task&&!s.done[task.id]&&(s.tasks.some(t=>t.id===task.block.task.id)||s.goals.some(g=>'goal-'+g.id===task.block.task.id))){
+  s.live={...task,since:now,limit:task.mode==='between'?Number.MAX_SAFE_INTEGER:now+task.left};
+ }
+ s.beat=now;
+ return true;
+}
 function timerModel(){const {now,rows,o,next}=current(),l=state.live,paused=rows.find(x=>state.held[x.id]&&!state.done[x.id]&&x.start<=now&&x.end>now);
+  if(l?.mode==='break')return {title:'Break',count:clockText(l.limit-now),label:'Break timer',sub:'Ends at '+hm(new Date(l.limit)),foot:next?'Next · '+next.task.title+' at '+hm(new Date(next.start)):'',controls:btn('endBreak','End break')+btn('lunch','Schedule lunch break')};
   const active=o||paused,remaining=l?.mode==='between'?l.left:l?.manual?l.limit-now:paused&&state.held[paused.id]?.left!=null?state.held[paused.id].left:active?active.end-now:next?next.start-now:0;
   let title=active?.task.title||(next?'Between tasks':'No active task');
   let controls=l?.mode==='between'?btn('resume','Resume task',l.id)+btn('finish','Mark complete',l.id):o?btn('toggle',l.mode==='distraction'?'Back on task':'Mark distraction')+btn('pause','Pause task')+btn('finish','Mark complete',o.id):paused?btn('resume','Resume task',paused.id)+btn('finish','Mark complete',paused.id):btn('add','Add a task');
   if(active)controls+=btn('resetTimer','Reset timer',active.id);
-  return {title,count:active||next?clockText(remaining):new Date(now).toLocaleTimeString([], {hour:'numeric',minute:'2-digit'}),label:l?.mode==='between'?'Paused · Between tasks':o?(l.mode==='distraction'?'Distraction timer active':o.task.category==='Break'?'Scheduled break':'Session in progress'):paused?'Tracking paused':next?'Next block in':'Session timer',
+  controls+=btn('takeBreak','Take a break')+btn('lunch','Schedule lunch break');
+  return {title,count:active||next?clockText(remaining):new Date(now).toLocaleTimeString([], {hour:'numeric',minute:'2-digit'}),label:l?.mode==='between'?'Paused · Distracted time':o?(l.mode==='distraction'?'Distraction timer active':o.task.category==='Break'?'Scheduled break':'Session in progress'):paused?'Tracking paused':next?'Next block in':'Session timer',
     sub:l?.mode==='between'?'Time paused: '+clockText(now-l.since):l?.manual?'Task timer ends at '+hm(new Date(l.limit)):active?'Scheduled until '+hm(new Date(active.end)):next?'Until '+next.task.title+' at '+hm(new Date(next.start)):'Your local time',foot:next?'Next · '+next.task.title+' at '+hm(new Date(next.start)):active?'Last scheduled block today':'Schedule a block to start timing automatically.',controls}
 }
 function dial(){let body='<circle cx="70" cy="70" r="58" fill="none" stroke="#7e9981" stroke-width=".7"/>';for(let i=0;i<60;i++){body+='<path transform="rotate('+i*6+' 70 70)" d="M70 13v'+(i%5===0?9:3)+'" stroke="'+(i%5===0?'#d6e6bc':'#839e84')+'" stroke-width="'+(i%5===0?2:1)+'"/>'}body+='<path id="hourhand" d="M70 70V42" stroke="#d8e9bd" stroke-width="4" stroke-linecap="round"/><path id="minhand" d="M70 70V27" stroke="#d8e9bd" stroke-width="2" stroke-linecap="round"/><circle cx="70" cy="70" r="3" fill="#e6f0d3"/>';$('#dialface').innerHTML=body}
@@ -1742,7 +1756,8 @@ function updateTimer(){let v=timerModel(),now=new Date();$('#clock').textContent
   if(mini&&!mini.closed){let el=mini.document.getElementById('minibody');if(el){const html='<small>'+esc(v.label)+'</small><h2>'+esc(v.title)+'</h2><strong>'+esc(v.count)+'</strong>'+v.controls;if(el.dataset.view!==html){el.innerHTML=html;el.dataset.view=html}}}
 }
 function row(o){const done=state.done[o.id],active=state.live?.id===o.id;
-  return '<div data-start="'+o.start+'" data-end="'+o.end+'" '+('draggable="true" data-occ="'+esc(o.id)+'"')+' class="entry '+(active?'activeentry ':'')+(done?'finished ':'')+'agenda-task'+'"><span class="when">'+(o.task.allDay?'All day':hm(new Date(o.start)))+'</span><div><strong>'+esc(o.task.title)+'</strong><div class="detail">'+esc(o.task.carryRoot?'Make-up from '+o.task.carryFrom:o.task.goalId?'Daily goal':o.task.category)+' · '+(o.task.allDay?'All day':duration(o.end-o.start))+' · '+(done?'Completed':o.task.mode==='flex'?'Flexible':'Fixed time')+'</div></div>'+'<span class="inline">'+(!done&&!active&&!o.task.allDay&&(o.start>Date.now()||state.timerReady?.[o.id]||state.held[o.id]?.left>0)?btn('startEarly','Start now',o.id):'')+(!o.task.allDay?btn('resetTimer','Reset timer',o.id):'')+btn('moveOcc','Move',o.id)+btn('details','Details',o.id)+'</span>'+'</div>'}
+  const missed=!active&&!done&&!o.task.allDay&&o.task.category!=='Break'&&o.end<=Date.now()&&!completedBy(state,o,Date.now());
+  return '<div data-start="'+o.start+'" data-end="'+o.end+'" '+('draggable="true" data-occ="'+esc(o.id)+'"')+' class="entry '+(active?'activeentry ':'')+(done?'finished ':'')+'agenda-task'+(missed?' pending-task':'')+'"><span class="when">'+(o.task.allDay?'All day':hm(new Date(o.start)))+'</span><div><strong>'+esc(o.task.title)+'</strong><div class="detail">'+esc(o.task.carryRoot?'Make-up from '+o.task.carryFrom:o.task.goalId?'Daily goal':o.task.category)+' · '+(o.task.allDay?'All day':duration(o.end-o.start))+' · '+(done?'Completed':missed?'Missed':o.task.mode==='flex'?'Flexible':'Fixed time')+'</div></div>'+'<span class="inline">'+(!done&&!active&&!o.task.allDay&&(missed||o.start>Date.now()||state.timerReady?.[o.id]||state.held[o.id]?.left>0)?btn('startEarly','Start now',o.id):'')+(!o.task.allDay?btn('resetTimer','Reset timer',o.id):'')+btn('moveOcc',missed?'Reschedule':'Move',o.id)+btn('details','Details',o.id)+'</span>'+'</div>'}
 function dailyBlocks(){
  return state.goals.filter(g=>g.period==='day').map(g=>({id:'goal-'+g.id,goalId:g.id,title:g.name,day:g.startDay||'1970-01-01',time:'00:00',goalTime:g.time||state.settings.begin,placements:g.placements,skipDays:g.skipDays,skipDates:g.skipDates,minutes:g.minutes,category:g.category||'Personal',span:'day',mode:'fixed',repeat:{every:1,unit:'day'}}))
 }
@@ -1837,7 +1852,7 @@ function completedBy(s,o,dayEnd){
 function dailyWork(s,p,d){
  const lo=+date(d),hi=+shift(date(d),1);let planned=0,credit=0,makeup=0;
  for(const o of p.rows.concat(p.missed)){
- if(o.task.allDay)continue;
+ if(o.task.allDay||o.task.category==='Break')continue;
  const minutes=Math.max(0,Math.min(hi,o.end)-Math.max(lo,o.start))/MIN;
  planned+=minutes;if(o.task.carryRoot)makeup+=minutes;
  if(completedBy(s,o,hi))credit+=minutes;
@@ -1850,7 +1865,7 @@ function rollYesterday(s,now){
  if(previousCarryCheck===signature)return false;
  const p=dataPlan(yesterday),existing=new Set(s.tasks.map(t=>t.id)),add=[];
  for(const o of p.rows.concat(p.missed)){
- if(o.end>midnight||completedBy(s,o,midnight)||s.done[o.id]||s.done[o.task.carryRoot]||s.live?.id===o.id&&s.live.limit>now)continue;
+ if(o.task.category==='Break'||o.end>midnight||completedBy(s,o,midnight)||s.done[o.id]||s.done[o.task.carryRoot]||s.live?.id===o.id&&s.live.limit>now)continue;
  const root=o.task.carryRoot||o.id,id='makeup:'+root+':'+today;if(existing.has(id))continue;
  let spent=tracked(s,o.id,'focus',now)/MIN;
  // A refitted or shortened block may already represent only the remaining estimate.
@@ -1873,8 +1888,10 @@ function carryoverStack(tasks){
 let scheduleCollapsed=false;
 function currentAgendaTask(rows,now){
  if(day!==key(new Date(now)))return null;
- return rows.find(o=>o.id===state.live?.id&&!state.done[o.id])
-  || rows.find(o=>!o.task.allDay&&!state.done[o.id]&&o.start<=now&&o.end>now);
+ const unfinished=rows.filter(o=>!state.done[o.id]&&!o.task.allDay);
+ const active=unfinished.find(o=>o.id===state.live?.id);
+ const missed=unfinished.find(o=>o.id!==active?.id&&o.end<=now&&o.task.category!=='Break'&&!completedBy(state,o,now));
+ return missed||active||unfinished.find(o=>o.start<=now&&o.end>now)||unfinished.find(o=>o.start>now);
 }
 function agendaSchedule(rows,hasCarry,missed){
  const needsTime=missed.map(o=>'<div class="warn pending-task">No open slot for '+esc(o.task.title)+' · '+duration(o.minutes*MIN)+' '+btn('edit','Adjust task',o.task.id)+' '+btn(state.done[o.id]?'reopen':'finish',state.done[o.id]?'Reopen':'Mark complete',o.id)+'</div>').join('');
@@ -1883,20 +1900,46 @@ function agendaSchedule(rows,hasCarry,missed){
  const collapsed=today&&scheduleCollapsed;
  const toggle=today?'<button type="button" class="smallbtn" data-action="toggleSchedule" aria-expanded="'+!collapsed+'" aria-controls="agenda-schedule">'+(collapsed?'Expand schedule':'Stack schedule')+'</button>':'';
  const current=collapsed?currentAgendaTask(rows,Date.now()):null;
- const cards=collapsed?(current?row(current):'<p class="hint">No task in progress.</p>'):agendaSections(rows)+needsTime;
+ const cards=collapsed?(current?row(current):'<p class="hint">No unfinished timed tasks today.</p>'):agendaSections(rows)+needsTime;
  return '<section aria-labelledby="schedule-heading"><div class="agenda-stack-heading"><h3 id="schedule-heading">Schedule</h3>'+toggle+'</div><div id="agenda-schedule"'+(current&&rows.length+missed.length>1?' class="card-stack"':'')+'>'+cards+'</div></section>';
 }
-function renderToday(){const p=dataPlan(day),rows=p.rows,[a,b]=[+date(day),+shift(date(day),1)],t=totals(state,a,b),need=debt(state,rows)+p.missed.filter(x=>!state.done[x.id]).reduce((s,o)=>s+Math.max(0,o.minutes*MIN-tracked(state,o.id)),0);
+function reportedTime(from,to){
+ const now=Date.now(), end=Math.min(now,to), result=totals(state,from,to,'',now);
+ const entries=state.logs.filter(log=>log.end>from&&log.start<end);
+ if(state.live)entries.push({start:state.live.since,end:Math.min(now,state.live.limit)});
+ entries.sort((a,b)=>a.start-b.start);
+ for(let dayStart=date(key(new Date(from)));+dayStart<end;dayStart=shift(dayStart,1)){
+  const dayEnd=Math.min(end,+shift(dayStart,1));
+  let previousEnd=null;
+  for(const block of dataPlan(key(dayStart)).rows){
+   if(block.task.allDay)continue;
+   if(previousEnd!==null&&block.start>previousEnd){
+    let cursor=Math.max(from,+dayStart,previousEnd);
+    const gapEnd=Math.min(dayEnd,block.start);
+    for(const entry of entries){
+     if(cursor>=gapEnd||entry.start>=gapEnd)break;
+     if(entry.end<=cursor)continue;
+     result.distraction+=Math.max(0,entry.start-cursor);
+     cursor=Math.max(cursor,entry.end);
+    }
+    result.distraction+=Math.max(0,gapEnd-cursor);
+   }
+   previousEnd=Math.max(previousEnd??block.end,block.end);
+  }
+ }
+ return result;
+}
+function renderToday(){const p=dataPlan(day),rows=p.rows,[a,b]=[+date(day),+shift(date(day),1)],t=reportedTime(a,b),need=debt(state,rows)+p.missed.filter(x=>!state.done[x.id]).reduce((s,o)=>s+Math.max(0,o.minutes*MIN-tracked(state,o.id)),0);
   const work=dailyWork(state,p,day),pct=work.planned?Math.round(work.credit/work.planned*100):0;
  $('#dailyPercent').textContent=pct+'%';$('#dailyBar').value=pct;$('#dailyMinutes').textContent=duration(work.credit*MIN)+' of '+duration(work.planned*MIN)+' complete'+(work.makeup?' · Includes '+duration(work.makeup*MIN)+' of make-up work':'');
   const carry=p.missed.filter(o=>o.task.carryRoot&&!state.done[o.id]);
   $('#agenda').innerHTML=carryoverStack(carry)+agendaSchedule(rows,carry.length>0,p.missed.filter(o=>!o.task.carryRoot));
-  const balance=[['Planned',rows.filter(o=>!o.task.allDay).reduce((s,o)=>s+Math.max(0,Math.min(b,o.end)-Math.max(a,o.start)),0),'#668576'],['On task',t.focus,'#3b7760'],['Breaks',t.break,'#a1b88d'],['Between tasks',t.between,'#8093ad'],['Distracted',t.distraction,'#d3a871'],['Catch-up needed',need,'#ba7f64']];
+  const balance=[['Planned',rows.filter(o=>!o.task.allDay).reduce((s,o)=>s+Math.max(0,Math.min(b,o.end)-Math.max(a,o.start)),0),'#668576'],['On task',t.focus,'#3b7760'],['Breaks',t.break,'#a1b88d'],['Distracted',t.distraction,'#d3a871'],['Catch-up needed',need,'#ba7f64']];
   $('#balance').innerHTML=balance.map(([label,ms,c])=>'<div class="row"><span><b class="swatch" style="background:'+c+'"></b>'+label+'</span><strong>'+duration(ms)+'</strong></div>').join('');
   $('#goalpeek').innerHTML=state.goals.length?state.goals.slice(0,3).map(g=>goalCard(g)).join(''):'<p class="detail">Set a time target for study, work, or another part of your day.</p>'+btn('goal','Create a goal','','text');
 }
-function insights(){const [a,b]=goalBounds(period,date(day)),t=totals(state,a,b),stats=[['On task',t.focus],['Breaks',t.break],['Between tasks',t.between],['Distracted',t.distraction]],cats=categories.map(c=>{const s=totals(state,a,b,c);return [c,s.focus+s.break]});const max=Math.max(1,...cats.map(x=>x[1]));
-  return '<div class="panel"><div class="panelhead"><h2>Time summary</h2><div class="inline"><input type="date" id="reportdate" aria-label="Report date" value="'+day+'"><select id="period" aria-label="Summary period">'+options({day:'Day',week:'Week',month:'Month',year:'Year'},period)+'</select></div></div><p class="detail">'+esc(new Date(a).toLocaleDateString())+' – '+esc(new Date(b-1).toLocaleDateString())+'</p><div class="insightgrid">'+stats.map(([n,v])=>'<div class="stat"><span>'+n+'</span><strong>'+duration(v)+'</strong></div>').join('')+'</div><h3>Time by category</h3>'+cats.map(([n,v])=>'<div class="chartrow"><span>'+n+'</span><div class="bar"><b style="width:'+v/max*100+'%"></b></div><strong>'+duration(v)+'</strong></div>').join('')+'<p class="hint">Distraction time runs between “Mark distraction” and “Back on task.” Paused time counts toward Between tasks.</p></div>'
+function insights(){const [a,b]=goalBounds(period,date(day)),t=reportedTime(a,b),stats=[['On task',t.focus],['Breaks',t.break],['Distracted',t.distraction]],cats=categories.map(c=>{const s=totals(state,a,b,c);return [c,s.focus+s.break]});const max=Math.max(1,...cats.map(x=>x[1]));
+  return '<div class="panel"><div class="panelhead"><h2>Time summary</h2><div class="inline"><input type="date" id="reportdate" aria-label="Report date" value="'+day+'"><select id="period" aria-label="Summary period">'+options({day:'Day',week:'Week',month:'Month',year:'Year'},period)+'</select></div></div><p class="detail">'+esc(new Date(a).toLocaleDateString())+' – '+esc(new Date(b-1).toLocaleDateString())+'</p><div class="insightgrid">'+stats.map(([n,v])=>'<div class="stat"><span>'+n+'</span><strong>'+duration(v)+'</strong></div>').join('')+'</div><h3>Time by category</h3>'+cats.map(([n,v])=>'<div class="chartrow"><span>'+n+'</span><div class="bar"><b style="width:'+v/max*100+'%"></b></div><strong>'+duration(v)+'</strong></div>').join('')+'<p class="hint">Distracted time includes gaps between scheduled blocks, paused time, and time marked as distracted.</p></div>'
 }
 let libPeriod=localStorage.getItem('dm-range')||'week',libView=localStorage.getItem('dm-view')||'list';
 function libraryDates(){
@@ -1939,6 +1982,8 @@ function render(force=false){applyTheme();$('#dateline').hidden=page==='tasks';d
   updateTimer()
 }
 async function tick(){let before=state.live?.id;await transact(s=>{const now=Date.now();let changed=false;
+  if(s.live?.mode==='break'&&now<s.live.limit)return false;
+  if(endBreak(s,now))changed=true;
   if(s.live&&s.beat&&now-s.beat>120000){if(s.live.manual)s.held[s.live.id]=true;stop(s,s.beat);changed=true}
   changed=rollYesterday(s,now)||changed;changed=reconcile(s,dataPlan(key(new Date(now))).rows,now)||changed;
   if(s.live&&now-s.beat>15000||changed){s.beat=now;return true}return false
@@ -1958,11 +2003,11 @@ function exclusions(item){
 }
 function exclusionValues(){const skipDates=val('skipDates').split(',').map(x=>x.trim()).filter(Boolean);if(!skipDates.every(isDate))throw Error('Use YYYY-MM-DD for excluded dates.');return {skipDays:[...document.querySelectorAll('.skipWeekday:checked')].map(x=>+x.value),skipDates}}
 document.addEventListener('click',e=>{if(e.target.id==='weekendOnly')document.querySelectorAll('.skipWeekday').forEach(x=>{if([0,6].includes(+x.value))x.checked=true})});
-function editTask(id){
-  let t=state.tasks.find(t=>t.id===id)||{id:crypto.randomUUID(),day,title:'',mode:'flex',category:'Study',minutes:30,time:'09:00',span:'day'};
+function editTask(id,preset={}){
+  let t=state.tasks.find(t=>t.id===id)||{id:crypto.randomUUID(),day,title:'',mode:'flex',category:'Study',minutes:30,time:'09:00',span:'day',...preset};
   const original=state.tasks.some(x=>x.id===t.id);
   const info=t.zone?' · Times shown in '+esc(t.zone):'';
-  modal(original?'Edit task':'Add a task',(t.repeat&&original?'<p class="hint">Changes apply to the series.'+info+'</p>':info?'<p class="hint">'+info+'</p>':'')+'<div class="fieldgrid"><label class="wide">Task name<input id="title" maxlength="180" required placeholder="e.g. Review Anki cards" value="'+esc(t.title)+'"></label>'+select('Category','category',categoriesMap,t.category)+select('Scheduling','mode',{flex:'Find an open slot',fixed:'Fixed time'},t.mode)+field('Start date','day','date',t.day,'required')+field('Duration in minutes','mins','number',t.minutes,'required min="1" max="525600" step="any"')+field('Start time','time','time',t.time,'required')+select('Complete within','span',spans,t.span)+select('Repeat','unit',{'':'Does not repeat',...units},t.repeat?.unit||'')+field('Repeat every','every','number',t.repeat?.every||1,'min="1" max="10000" required')+field('Last repeat date (optional)','until','date',t.repeat?.until||'')+'<div id="weekdays" class="wide inline">'+['MO','TU','WE','TH','FR','SA','SU'].map(v=>'<label class="check"><input type="checkbox" value="'+v+'" '+(t.repeat?.days?.includes(v)?'checked':'')+'>'+v+'</label>').join('')+'</div>'+exclusions(t)+'</div><p class="hint" id="taskhint"></p>'+(original?btn('deleteTask','Delete task or series',id,'danger'):''),async()=>{
+  modal(original?'Edit task':preset.title?'Schedule lunch break':'Add a task',(t.repeat&&original?'<p class="hint">Changes apply to the series.'+info+'</p>':info?'<p class="hint">'+info+'</p>':'')+'<div class="fieldgrid"><label class="wide">Task name<input id="title" maxlength="180" required placeholder="e.g. Review Anki cards" value="'+esc(t.title)+'"></label>'+select('Category','category',categoriesMap,t.category)+select('Scheduling','mode',{flex:'Find an open slot',fixed:'Fixed time'},t.mode)+field('Start date','day','date',t.day,'required')+field('Duration in minutes','mins','number',t.minutes,'required min="1" max="525600" step="any"')+field('Start time','time','time',t.time,'required')+select('Complete within','span',spans,t.span)+select('Repeat','unit',{'':'Does not repeat',...units},t.repeat?.unit||'')+field('Repeat every','every','number',t.repeat?.every||1,'min="1" max="10000" required')+field('Last repeat date (optional)','until','date',t.repeat?.until||'')+'<div id="weekdays" class="wide inline">'+['MO','TU','WE','TH','FR','SA','SU'].map(v=>'<label class="check"><input type="checkbox" value="'+v+'" '+(t.repeat?.days?.includes(v)?'checked':'')+'>'+v+'</label>').join('')+'</div>'+exclusions(t)+'</div><p class="hint" id="taskhint"></p>'+(original?btn('deleteTask','Delete task or series',id,'danger'):''),async()=>{
     let mode=val('mode'),unit=val('unit'),d=val('day'),now=Date.now();if(val('until')&&val('until')<d)throw Error('The repeat end must follow the start date.');
     let change={...t,...exclusionValues(),title:val('title').trim(),day:d,minutes:+val('mins'),category:val('category'),mode,time:mode==='flex'?'00:00':val('time'),span:val('span'),repeat:unit?{...t.repeat,unit,every:+val('every'),until:val('until')||null,days:unit==='week'?[...$('#weekdays').querySelectorAll('input:checked')].map(x=>x.value):[]}:null};
     if(!change.title)throw Error('Enter a task name.');if(mode==='flex'){change.zone='';change.available=t.available||(d===key(new Date())?Math.ceil(now/MIN)*MIN:0);change.allDay=false}
@@ -2035,7 +2080,7 @@ function validBackup(s){const safeId=v=>typeof v==='string'&&v.length>0&&v.lengt
  const goodDay=v=>typeof v==='string'&&/^\d{4}-\d\d-\d\d$/.test(v)&&key(date(v))===v,goodTime=v=>typeof v==='string'&&/^([01]\d|2[0-3]):[0-5]\d$/.test(v);
  const dict=v=>v&&typeof v==='object'&&!Array.isArray(v);const validSkips=t=>(!t.skipDays||Array.isArray(t.skipDays)&&t.skipDays.every(n=>Number.isInteger(n)&&n>=0&&n<=6))&&(!t.skipDates||Array.isArray(t.skipDates)&&t.skipDates.every(goodDay));
  return s?.version===1&&Array.isArray(s.tasks)&&s.tasks.every(t=>t&&validSkips(t)&&safeId(t.id)&&typeof t.title==='string'&&goodDay(t.day)&&goodTime(t.time)&&['fixed','flex'].includes(t.mode)&&t.minutes>0&&finite(t.minutes)&&t.minutes<=525600&&categories.includes(t.category)&&(!t.repeat||t.repeat.unit in units&&Number.isInteger(t.repeat.every)&&t.repeat.every>0)&&(!t.except||Array.isArray(t.except)&&t.except.every(finite))&&(!t.daysLong||Number.isInteger(t.daysLong)&&t.daysLong>0&&t.daysLong<=366))&&
- (!s.pins||dict(s.pins)&&Object.values(s.pins).every(p=>p&&finite(p.start)&&finite(p.minutes)&&p.minutes>0))&&Array.isArray(s.goals)&&s.goals.every(g=>g&&validSkips(g)&&safeId(g.id)&&typeof g.name==='string'&&g.period in spans&&g.minutes>0&&finite(g.minutes)&&(!g.kind||['quantity','linked','time'].includes(g.kind))&&(!g.entries||Array.isArray(g.entries)&&g.entries.every(e=>e&&goodDay(e.day)&&Number.isFinite(e.value)))&&(!g.links||Array.isArray(g.links)&&g.links.every(l=>l&&['goal','task'].includes(l.type)&&safeId(l.id)))&&(g.kind!=='quantity'||goodDay(g.due)&&Number.isFinite(g.target)&&Number.isFinite(g.baseline)&&g.target!==g.baseline)&&(!g.placements||dict(g.placements)&&Object.entries(g.placements).every(([k,v])=>goodDay(k)&&goodTime(v))))&&Array.isArray(s.logs)&&s.logs.every(l=>safeId(l.id)&&['distraction','focus','between'].includes(l.mode)&&finite(l.start)&&finite(l.end)&&l.end>=l.start)&&dict(s.done)&&dict(s.held)&&dict(s.moves)&&Object.values(s.moves).every(m=>dict(m)&&finite(m.after)&&m.minutes>0&&finite(m.minutes))&&s.settings&&goodTime(s.settings.begin)&&goodTime(s.settings.end)&&s.settings.end>s.settings.begin
+ (!s.pins||dict(s.pins)&&Object.values(s.pins).every(p=>p&&finite(p.start)&&finite(p.minutes)&&p.minutes>0))&&Array.isArray(s.goals)&&s.goals.every(g=>g&&validSkips(g)&&safeId(g.id)&&typeof g.name==='string'&&g.period in spans&&g.minutes>0&&finite(g.minutes)&&(!g.kind||['quantity','linked','time'].includes(g.kind))&&(!g.entries||Array.isArray(g.entries)&&g.entries.every(e=>e&&goodDay(e.day)&&Number.isFinite(e.value)))&&(!g.links||Array.isArray(g.links)&&g.links.every(l=>l&&['goal','task'].includes(l.type)&&safeId(l.id)))&&(g.kind!=='quantity'||goodDay(g.due)&&Number.isFinite(g.target)&&Number.isFinite(g.baseline)&&g.target!==g.baseline)&&(!g.placements||dict(g.placements)&&Object.entries(g.placements).every(([k,v])=>goodDay(k)&&goodTime(v))))&&Array.isArray(s.logs)&&s.logs.every(l=>safeId(l.id)&&['distraction','focus','between','break'].includes(l.mode)&&finite(l.start)&&finite(l.end)&&l.end>=l.start)&&dict(s.done)&&dict(s.held)&&dict(s.moves)&&Object.values(s.moves).every(m=>dict(m)&&finite(m.after)&&m.minutes>0&&finite(m.minutes))&&s.settings&&goodTime(s.settings.begin)&&goodTime(s.settings.end)&&s.settings.end>s.settings.begin&&(s.settings.breakMinutes==null||Number.isInteger(s.settings.breakMinutes)&&s.settings.breakMinutes>=1&&s.settings.breakMinutes<=1440)
 }
 function celebrate(effect){
  if(!['confetti','fireworks','stars'].includes(effect))return;
@@ -2065,7 +2110,7 @@ function applyTheme(){
  document.body.classList.toggle('folded',!!state.settings.folded);$('#fold').setAttribute('aria-expanded',String(!state.settings.folded))
 }
 function settings(){
- modal('Settings & backup','<div class="fieldgrid">'+field('Planning hours start','begin','time',state.settings.begin,'required')+field('Planning hours end','end','time',state.settings.end,'required')+'<label class="wide check"><input type="checkbox" id="sound" '+(state.settings.sound?'checked':'')+'>Sound at session changes</label>'+field('Accent color','accent','color',palette(state.settings)['--ink'])+field('Page background','background','color',palette(state.settings)['--canvas'])+field('Program text','textColor','color',palette(state.settings)['--canvas-text'])+select('Completion celebration','effect',{off:'Off',confetti:'Confetti',fireworks:'Fireworks',stars:'Stars'},state.settings.effect||'off')+'<button type="button" id="previewEffect" class="secondary">Preview celebration</button></div><p class="hint">Leave Daymark open for automatic tracking and audio. These hours apply to flexible tasks.</p><h3>Planner backup</h3><p class="hint">Your plan saves in this browser. Export a backup to move tasks, goals, and time logs to another device.</p><div class="inline">'+btn('export','Export backup')+btn('restore','Restore backup')+'</div><input id="restorefile" type="file" accept=".json" hidden><p class="hint">Keep this HTML file in the same location and browser. Export a backup before moving it.</p>',async()=>{const begin=val('begin'),end=val('end'),sound=$('#sound').checked;if(end<=begin)throw Error('End time must follow start time.');if(sound){unlock();chime()}await transact(s=>{s.settings={...s.settings,begin,end,sound,textColor:val('textColor'),accent:val('accent'),background:val('background'),effect:val('effect')}});await tick();msg('Settings saved.')});
+ modal('Settings & backup','<div class="fieldgrid">'+field('Planning hours start','begin','time',state.settings.begin,'required')+field('Planning hours end','end','time',state.settings.end,'required')+field('Default break in minutes','breakMinutes','number',defaultBreakMinutes(),'required min="1" max="1440"')+'<label class="wide check"><input type="checkbox" id="sound" '+(state.settings.sound?'checked':'')+'>Sound at session changes</label>'+field('Accent color','accent','color',palette(state.settings)['--ink'])+field('Page background','background','color',palette(state.settings)['--canvas'])+field('Program text','textColor','color',palette(state.settings)['--canvas-text'])+select('Completion celebration','effect',{off:'Off',confetti:'Confetti',fireworks:'Fireworks',stars:'Stars'},state.settings.effect||'off')+'<button type="button" id="previewEffect" class="secondary">Preview celebration</button></div><p class="hint">Leave Daymark open for automatic tracking and audio. These hours apply to flexible tasks.</p><h3>Planner backup</h3><p class="hint">Your plan saves in this browser. Export a backup to move tasks, goals, and time logs to another device.</p><div class="inline">'+btn('export','Export backup')+btn('restore','Restore backup')+'</div><input id="restorefile" type="file" accept=".json" hidden><p class="hint">Keep this HTML file in the same location and browser. Export a backup before moving it.</p>',async()=>{const begin=val('begin'),end=val('end'),sound=$('#sound').checked;if(end<=begin)throw Error('End time must follow start time.');if(sound){unlock();chime()}await transact(s=>{s.settings={...s.settings,begin,end,sound,breakMinutes:+val('breakMinutes'),textColor:val('textColor'),accent:val('accent'),background:val('background'),effect:val('effect')}});await tick();msg('Settings saved.')});
  for(const id of ['accent','background','textColor'])$('#'+id).oninput=applyTheme;
  $('#previewEffect').onclick=()=>celebrate(val('effect'));
  $('#restorefile').onchange=guard(async()=>{let f=$('#restorefile').files[0];if(!f)return;const next=JSON.parse(await f.text());if(!validBackup(next))throw Error('This file is not a valid Daymark backup.');
@@ -2103,6 +2148,21 @@ function resetDay(s,d){
  });
 }
 async function action(a,id){
+ if(a==='lunch'){editTask('',{title:'Lunch Break',mode:'fixed',category:'Break',time:'12:00'});return}
+ if(a==='takeBreak'){
+  await transact(s=>{
+   if(s.live?.mode==='break')return;
+   const now=Date.now(), active=s.live;
+   const resume=active?.manual&&active.block&&(active.mode==='between'||active.limit>now)
+    ? {...active,left:active.mode==='between'?active.left:active.limit-now}:null;
+   stop(s,now);
+   s.live={id:'break:'+crypto.randomUUID(),category:'Break',mode:'break',since:now,limit:now+defaultBreakMinutes(s)*MIN,resume};
+   s.beat=now;
+  });
+  return;
+ }
+ if(a==='endBreak'){await transact(s=>endBreak(s,Date.now()));await tick();return}
+ if(state.live?.mode==='break'&&['resume','startEarly'].includes(a)){msg('End your break before starting a task.');return}
  if(a==='toggleSchedule'){
   scheduleCollapsed=!scheduleCollapsed;
   render(true);
@@ -2145,7 +2205,7 @@ async function action(a,id){
     const left=Math.max(0,l.limit-now);stop(s,now);s.held[l.id]={left};
     s.live={id:l.id,category:l.category,mode:'between',manual:true,block,left,since:now,limit:Number.MAX_SAFE_INTEGER};
   }
-  if(a==='resume'||a==='startEarly'){
+  if((a==='resume'||a==='startEarly')&&l?.mode!=='break'){
     const block=(l?.id===id&&l.block)||dataPlan(day).rows.find(o=>o.id===id)||current().rows.find(o=>o.id===id);
     if(!block||block.task.allDay||s.done[id])return;
     const left=l?.id===id&&l.mode==='between'?l.left:(s.timerReady?.[id]?block.end-block.start:(s.held[id]?.left??Math.max(0,block.minutes*MIN-tracked(s,id))));
