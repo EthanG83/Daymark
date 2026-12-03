@@ -1186,23 +1186,59 @@ body{ text-shadow:var(--text-edge,none) }button,input,select,textarea,.calEvent{
 
 .dailyProgress{background:var(--surface);border:1px solid var(--line-strong);border-radius:12px;padding:12px 18px;margin:14px 0;color:var(--canvas-text)}.dailyProgress progress{display:block;width:100%;height:8px;margin:8px 0;appearance:none;border:0;border-radius:9px;overflow:hidden;background:var(--wash);accent-color:var(--ink)}.dailyProgress progress::-webkit-progress-bar{background:var(--wash)}.dailyProgress progress::-webkit-progress-value{background:var(--ink)}.dailyProgress progress::-moz-progress-bar{background:var(--ink)}.side>.panel{align-self:stretch;width:100%}.columns{align-items:start}@media(max-width:780px){.side{display:flex;flex-direction:column}}
 
-.carry-stack { margin-bottom: 16px; }
-.carry-heading {
+
+.carry-stack { margin-bottom: 18px; }
+.agenda-stack-heading {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
+  margin-bottom: 8px;
 }
-.carry-heading h3 { margin: 0; }
+.agenda-stack-heading h3 { margin: 0; }
 #carry-tasks { display: grid; gap: 8px; }
-#agenda .carry-task {
+#agenda { --pending-card: #a575dc; }
+#agenda .agenda-task,
+#agenda .pending-task {
   border: 1px solid var(--line-strong);
   border-inline-start: 4px solid var(--ink);
-  border-radius: 6px;
+  border-radius: 7px;
   background: var(--wash);
 }
-#agenda .taskrow.carry-task { padding: 9px 10px; }
-#agenda .carry-task .detail { color: var(--canvas-text); }
+#agenda .pending-task {
+  border-inline-start-color: var(--pending-card);
+  background: color-mix(in srgb, var(--wash), var(--pending-card) 12%);
+}
+#agenda .taskrow.pending-task { padding: 9px 10px; }
+#agenda .entry.agenda-task { padding-inline: 8px; }
+#agenda .entry.agenda-task > div:nth-child(2) {
+  border-left-color: transparent;
+  background: transparent;
+}
+#agenda .entry.agenda-task::after { display: none; }
+#agenda .pending-task .detail { color: var(--canvas-text); }
+.card-stack {
+  position: relative;
+  isolation: isolate;
+  margin-bottom: 12px;
+  padding-bottom: 12px;
+}
+.card-stack::before,
+.card-stack::after {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  height: 24px;
+  border: 1px solid var(--line-strong);
+  border-bottom: 2px solid var(--stack-accent, var(--ink));
+  border-radius: 7px;
+  background: var(--surface);
+  box-shadow: 0 4px 8px #0004;
+  pointer-events: none;
+}
+.card-stack::before { inset-inline: 13px; bottom: 1px; }
+.card-stack::after { inset-inline: 6px; bottom: 7px; }
+#carry-tasks.card-stack { --stack-accent: var(--pending-card); }
 </style><title>Daymark · Daily planner</title><!-- PDF.js license
 
                                  Apache License
@@ -1706,7 +1742,7 @@ function updateTimer(){let v=timerModel(),now=new Date();$('#clock').textContent
   if(mini&&!mini.closed){let el=mini.document.getElementById('minibody');if(el){const html='<small>'+esc(v.label)+'</small><h2>'+esc(v.title)+'</h2><strong>'+esc(v.count)+'</strong>'+v.controls;if(el.dataset.view!==html){el.innerHTML=html;el.dataset.view=html}}}
 }
 function row(o){const done=state.done[o.id],active=state.live?.id===o.id;
-  return '<div data-start="'+o.start+'" data-end="'+o.end+'" '+('draggable="true" data-occ="'+esc(o.id)+'"')+' class="entry '+(active?'activeentry ':'')+(done?'finished ':'')+(o.task.carryRoot?'carry-task':'')+'"><span class="when">'+(o.task.allDay?'All day':hm(new Date(o.start)))+'</span><div><strong>'+esc(o.task.title)+'</strong><div class="detail">'+esc(o.task.carryRoot?'Make-up from '+o.task.carryFrom:o.task.goalId?'Daily goal':o.task.category)+' · '+(o.task.allDay?'All day':duration(o.end-o.start))+' · '+(done?'Completed':o.task.mode==='flex'?'Flexible':'Fixed time')+'</div></div>'+'<span class="inline">'+(!done&&!active&&!o.task.allDay&&(o.start>Date.now()||state.timerReady?.[o.id]||state.held[o.id]?.left>0)?btn('startEarly','Start now',o.id):'')+(!o.task.allDay?btn('resetTimer','Reset timer',o.id):'')+btn('moveOcc','Move',o.id)+btn('details','Details',o.id)+'</span>'+'</div>'}
+  return '<div data-start="'+o.start+'" data-end="'+o.end+'" '+('draggable="true" data-occ="'+esc(o.id)+'"')+' class="entry '+(active?'activeentry ':'')+(done?'finished ':'')+'agenda-task'+'"><span class="when">'+(o.task.allDay?'All day':hm(new Date(o.start)))+'</span><div><strong>'+esc(o.task.title)+'</strong><div class="detail">'+esc(o.task.carryRoot?'Make-up from '+o.task.carryFrom:o.task.goalId?'Daily goal':o.task.category)+' · '+(o.task.allDay?'All day':duration(o.end-o.start))+' · '+(done?'Completed':o.task.mode==='flex'?'Flexible':'Fixed time')+'</div></div>'+'<span class="inline">'+(!done&&!active&&!o.task.allDay&&(o.start>Date.now()||state.timerReady?.[o.id]||state.held[o.id]?.left>0)?btn('startEarly','Start now',o.id):'')+(!o.task.allDay?btn('resetTimer','Reset timer',o.id):'')+btn('moveOcc','Move',o.id)+btn('details','Details',o.id)+'</span>'+'</div>'}
 function dailyBlocks(){
  return state.goals.filter(g=>g.period==='day').map(g=>({id:'goal-'+g.id,goalId:g.id,title:g.name,day:g.startDay||'1970-01-01',time:'00:00',goalTime:g.time||state.settings.begin,placements:g.placements,skipDays:g.skipDays,skipDates:g.skipDates,minutes:g.minutes,category:g.category||'Personal',span:'day',mode:'fixed',repeat:{every:1,unit:'day'}}))
 }
@@ -1832,13 +1868,29 @@ function carryoverStack(tasks){
  if(!tasks.length)return '';
  const visible=carryExpanded?tasks:tasks.slice(0,1);
  const toggle=tasks.length>1?'<button type="button" class="smallbtn" data-action="toggleCarry" aria-expanded="'+carryExpanded+'" aria-controls="carry-tasks">'+(carryExpanded?'Stack tasks':'Expand stack')+'</button>':'';
- return '<section class="carry-stack" aria-labelledby="carry-heading"><div class="carry-heading"><h3 id="carry-heading">Carried over ('+tasks.length+')</h3>'+toggle+'</div><p class="hint">Choose a time or drag a task into an hour below.</p><div id="carry-tasks">'+visible.map(o=>'<div class="taskrow carry-task" draggable="true" data-occ="'+esc(o.id)+'"><div><strong>'+esc(o.task.title)+'</strong><div class="detail">From '+esc(o.task.carryFrom)+(o.task.allDay?'':' &middot; '+duration(o.minutes*MIN))+'</div></div>'+btn('moveOcc','Reschedule',o.id)+'</div>').join('')+'</div></section>';
+ return '<section class="carry-stack" aria-labelledby="carry-heading"><div class="agenda-stack-heading"><h3 id="carry-heading">Carried over ('+tasks.length+')</h3>'+toggle+'</div><p class="hint">'+(scheduleCollapsed&&day===key(new Date())?'Choose a time or expand the schedule to drag a task into an hour.':'Choose a time or drag a task into an hour below.')+'</p><div id="carry-tasks"'+(!carryExpanded&&tasks.length>1?' class="card-stack"':'')+'>'+visible.map(o=>'<div class="taskrow pending-task" draggable="true" data-occ="'+esc(o.id)+'"><div><strong>'+esc(o.task.title)+'</strong><div class="detail">From '+esc(o.task.carryFrom)+(o.task.allDay?'':' &middot; '+duration(o.minutes*MIN))+'</div></div>'+btn('moveOcc','Reschedule',o.id)+'</div>').join('')+'</div></section>';
+}
+let scheduleCollapsed=false;
+function currentAgendaTask(rows,now){
+ if(day!==key(new Date(now)))return null;
+ return rows.find(o=>o.id===state.live?.id&&!state.done[o.id])
+  || rows.find(o=>!o.task.allDay&&!state.done[o.id]&&o.start<=now&&o.end>now);
+}
+function agendaSchedule(rows,hasCarry,missed){
+ const needsTime=missed.map(o=>'<div class="warn pending-task">No open slot for '+esc(o.task.title)+' · '+duration(o.minutes*MIN)+' '+btn('edit','Adjust task',o.task.id)+' '+btn(state.done[o.id]?'reopen':'finish',state.done[o.id]?'Reopen':'Mark complete',o.id)+'</div>').join('');
+ if(!rows.length&&!missed.length)return hasCarry?agendaSections(rows):empty('calendar','Your agenda is open','Import a calendar or add your first task.','import','Import schedule');
+ const today=day===key(new Date());
+ const collapsed=today&&scheduleCollapsed;
+ const toggle=today?'<button type="button" class="smallbtn" data-action="toggleSchedule" aria-expanded="'+!collapsed+'" aria-controls="agenda-schedule">'+(collapsed?'Expand schedule':'Stack schedule')+'</button>':'';
+ const current=collapsed?currentAgendaTask(rows,Date.now()):null;
+ const cards=collapsed?(current?row(current):'<p class="hint">No task in progress.</p>'):agendaSections(rows)+needsTime;
+ return '<section aria-labelledby="schedule-heading"><div class="agenda-stack-heading"><h3 id="schedule-heading">Schedule</h3>'+toggle+'</div><div id="agenda-schedule"'+(current&&rows.length+missed.length>1?' class="card-stack"':'')+'>'+cards+'</div></section>';
 }
 function renderToday(){const p=dataPlan(day),rows=p.rows,[a,b]=[+date(day),+shift(date(day),1)],t=totals(state,a,b),need=debt(state,rows)+p.missed.filter(x=>!state.done[x.id]).reduce((s,o)=>s+Math.max(0,o.minutes*MIN-tracked(state,o.id)),0);
   const work=dailyWork(state,p,day),pct=work.planned?Math.round(work.credit/work.planned*100):0;
  $('#dailyPercent').textContent=pct+'%';$('#dailyBar').value=pct;$('#dailyMinutes').textContent=duration(work.credit*MIN)+' of '+duration(work.planned*MIN)+' complete'+(work.makeup?' · Includes '+duration(work.makeup*MIN)+' of make-up work':'');
   const carry=p.missed.filter(o=>o.task.carryRoot&&!state.done[o.id]);
-  $('#agenda').innerHTML=carryoverStack(carry)+(rows.length||carry.length?agendaSections(rows):empty('calendar','Your agenda is open','Import a calendar or add your first task.','import','Import schedule')) +p.missed.filter(o=>!o.task.carryRoot).map(o=>'<div class="warn">No open slot for '+esc(o.task.title)+' · '+duration(o.minutes*MIN)+' '+btn('edit','Adjust task',o.task.id)+' '+btn(state.done[o.id]?'reopen':'finish',state.done[o.id]?'Reopen':'Mark complete',o.id)+'</div>').join('');
+  $('#agenda').innerHTML=carryoverStack(carry)+agendaSchedule(rows,carry.length>0,p.missed.filter(o=>!o.task.carryRoot));
   const balance=[['Planned',rows.filter(o=>!o.task.allDay).reduce((s,o)=>s+Math.max(0,Math.min(b,o.end)-Math.max(a,o.start)),0),'#668576'],['On task',t.focus,'#3b7760'],['Breaks',t.break,'#a1b88d'],['Between tasks',t.between,'#8093ad'],['Distracted',t.distraction,'#d3a871'],['Catch-up needed',need,'#ba7f64']];
   $('#balance').innerHTML=balance.map(([label,ms,c])=>'<div class="row"><span><b class="swatch" style="background:'+c+'"></b>'+label+'</span><strong>'+duration(ms)+'</strong></div>').join('');
   $('#goalpeek').innerHTML=state.goals.length?state.goals.slice(0,3).map(g=>goalCard(g)).join(''):'<p class="detail">Set a time target for study, work, or another part of your day.</p>'+btn('goal','Create a goal','','text');
@@ -1882,7 +1934,7 @@ function render(force=false){applyTheme();$('#dateline').hidden=page==='tasks';d
   $('#viewdate').value=day;$('#dateline').textContent=formatDate(day,{weekday:'long',month:'long',day:'numeric',year:'numeric'});
   $('#heading').textContent={today:'Daily overview',tasks:'Tasks',goals:'Goals',insights:'Insights'}[page];$('#today').hidden=page!=='today';$('#other').hidden=page==='today';
   document.querySelectorAll('.nav[data-page]').forEach(b=>b.classList.toggle('active',b.dataset.page===page));
-  let k=JSON.stringify([day,page,period,state.tasks,state.goals,state.done,state.held,state.logs.length,state.live?.id,state.live?.mode,state.settings,state.moves,state.pins,libPeriod,libView,Math.floor(Date.now()/15000)]);
+  let k=JSON.stringify([day,page,period,state.tasks,state.goals,state.done,state.held,state.logs.length,state.live?.id,state.live?.mode,state.settings,state.moves,state.pins,libPeriod,libView,page==='today'&&scheduleCollapsed?currentAgendaTask(dataPlan(day).rows,Date.now())?.id:null,Math.floor(Date.now()/15000)]);
   if((force||k!==renderKey)&&!draggedId){if(page==='today')renderToday();else renderOther();renderKey=k;icons()}
   updateTimer()
 }
@@ -2051,6 +2103,12 @@ function resetDay(s,d){
  });
 }
 async function action(a,id){
+ if(a==='toggleSchedule'){
+  scheduleCollapsed=!scheduleCollapsed;
+  render(true);
+  $('[data-action=toggleSchedule]')?.focus();
+  return;
+ }
  if(a==='toggleCarry'){
   carryExpanded=!carryExpanded;
   renderToday();
