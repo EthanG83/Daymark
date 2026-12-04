@@ -1261,6 +1261,7 @@ body{ text-shadow:var(--text-edge,none) }button,input,select,textarea,.calEvent{
 .bulk-task-list { max-height: min(42vh, 420px); overflow: auto; margin-block: 8px; }
 .bulk-task { padding: 8px 4px; border-bottom: 1px solid var(--line); }
 .bulk-task small { display: block; margin-top: 3px; }
+.task-details-text { white-space: pre-wrap; overflow-wrap: anywhere; }
 </style><title>Daymark · Daily planner</title><!-- PDF.js license
 
                                  Apache License
@@ -1635,7 +1636,7 @@ function csv(s,sep=','){let [head,...rows]=csvRows(s.replace(/^\uFEFF/,''),sep);
     const et=time(col(r,'endtime')),ed=normalDay(col(r,'enddate'))||day;
     let mins=Number(col(r,'minutes','duration','durationminutes'));if(!mins&&et){mins=(stamp(ed,et)-stamp(day,t))/MIN;if(mins<0&&ed===day)mins+=1440}
     if(!all&&!(mins>0&&mins<=525600)){if(mins<0||mins>525600){warnings.push('Row '+(i+2)+': duration is outside the supported range.');return}mins=30;warnings.push(title+': confirm the 30-minute estimate.')}
-    let task=base(title,day,t||'00:00',all?1440:mins,'CSV');if(all){task.allDay=true;task.daysLong=Math.max(1,Math.round((date(ed)-date(day))/86400000)+1)}tasks.push(task)
+    let task=base(title,day,t||'00:00',all?1440:mins,'CSV');const notes=col(r,'details','description','notes'),location=col(r,'location');if(notes)task.details=notes;if(location)task.location=location;if(all){task.allDay=true;task.daysLong=Math.max(1,Math.round((date(ed)-date(day))/86400000)+1)}tasks.push(task)
   });return {tasks,warnings}
 }
 const zones={'Mountain Standard Time':'America/Denver','Eastern Standard Time':'America/New_York','Central Standard Time':'America/Chicago','Pacific Standard Time':'America/Los_Angeles','US Mountain Standard Time':'America/Phoenix','GMT Standard Time':'Europe/London'};
@@ -1659,7 +1660,7 @@ function ics(s){
       if(du&&!dur)throw Error('unsupported duration');
       let minutes=b?(b.ts-a.ts)/MIN:dur?(+(dur[1]||0)*7+ +(dur[2]||0))*1440+ +(dur[3]||0)*60+ +(dur[4]||0)+ +(dur[5]||0)/60:a.allDay?1440:30;
       if(!(minutes>0&&minutes<=525600))throw Error('invalid event duration');
-      const t=base(title,a.day,a.time,minutes,'Calendar');t.zone=a.zone;t.allDay=a.allDay;t.daysLong=Math.max(1,Math.round(minutes/1440));
+      const t=base(title,a.day,a.time,minutes,'Calendar');t.zone=a.zone;t.allDay=a.allDay;t.daysLong=Math.max(1,Math.round(minutes/1440));const textField=name=>v[name]?.[0].value.replace(/\\([n,;\\])/gi,(_,char)=>char.toLowerCase()==='n'?'\n':char);const notes=textField('DESCRIPTION'),location=textField('LOCATION');if(notes)t.details=notes;if(location)t.location=location;
       if(!b&&!du&&!a.allDay)warnings.push(title+': confirm the 30-minute estimate.');
       if(v.UID)t.uid=v.UID[0].value+(v['RECURRENCE-ID']?'@'+v['RECURRENCE-ID'][0].value:'');
       if(v.RRULE){const r=Object.fromEntries(v.RRULE[0].value.split(';').map(x=>x.split('=')));
@@ -1978,7 +1979,7 @@ function rollYesterday(s,now){
  const untimed=o.task.allDay||left===0;
  let release=today;const excludedDays=new Set(o.task.skipDays||[]);if(excludedDays.size===7)continue;
  while(excluded(o.task,release))release=key(shift(date(release),1));
- add.push({id,title:o.task.title,category:o.task.category,source:'Make-up',carryRoot:root,carryParent:o.id,carryFrom:yesterday,day:release,time:'00:00',minutes:untimed?1440:left,allDay:untimed,daysLong:1,mode:untimed?'fixed':'flex',span:'day',available:release===today&&!untimed?Math.ceil(now/MIN)*MIN:0,skipDays:o.task.skipDays,skipDates:o.task.skipDates});
+ add.push({id,title:o.task.title,category:o.task.category,details:taskDetails(o.task),location:o.task.location,source:'Make-up',carryRoot:root,carryParent:o.id,carryFrom:yesterday,day:release,time:'00:00',minutes:untimed?1440:left,allDay:untimed,daysLong:1,mode:untimed?'fixed':'flex',span:'day',available:release===today&&!untimed?Math.ceil(now/MIN)*MIN:0,skipDays:o.task.skipDays,skipDates:o.task.skipDates});
  existing.add(id)
  }
  s.tasks.push(...add);previousCarryCheck=add.length?'':signature;return !!add.length
@@ -2108,13 +2109,18 @@ function exclusions(item){
 }
 function exclusionValues(){const skipDates=val('skipDates').split(',').map(x=>x.trim()).filter(Boolean);if(!skipDates.every(isDate))throw Error('Use YYYY-MM-DD for excluded dates.');return {skipDays:[...document.querySelectorAll('.skipWeekday:checked')].map(x=>+x.value),skipDates}}
 document.addEventListener('click',e=>{if(e.target.id==='weekendOnly')document.querySelectorAll('.skipWeekday').forEach(x=>{if([0,6].includes(+x.value))x.checked=true})});
+function taskDetails(task){
+ const original=task.carryRoot&&state.tasks.find(t=>t.id===task.carryRoot.slice(0,task.carryRoot.lastIndexOf('@')));
+ const value=task.details??task.description??task.notes??original?.details??original?.description??original?.notes;
+ return typeof value==='string'?value:'';
+}
 function editTask(id,preset={}){
   let t=state.tasks.find(t=>t.id===id)||{id:crypto.randomUUID(),day,title:'',mode:'flex',category:'Study',minutes:30,time:'09:00',span:'day',...preset};
   const original=state.tasks.some(x=>x.id===t.id);
   const info=t.zone?' · Times shown in '+esc(t.zone):'';
-  modal(original?'Edit task':preset.title?'Schedule lunch break':'Add a task',(t.repeat&&original?'<p class="hint">Changes apply to the series.'+info+'</p>':info?'<p class="hint">'+info+'</p>':'')+'<div class="fieldgrid"><label class="wide">Task name<input id="title" maxlength="180" required placeholder="e.g. Review Anki cards" value="'+esc(t.title)+'"></label>'+select('Category','category',categoriesMap,t.category)+select('Scheduling','mode',{flex:'Find an open slot',fixed:'Fixed time'},t.mode)+field('Start date','day','date',t.day,'required')+field('Duration in minutes','mins','number',t.minutes,'required min="1" max="525600" step="any"')+field('Start time','time','time',t.time,'required')+select('Complete within','span',spans,t.span)+select('Repeat','unit',{'':'Does not repeat',...units},t.repeat?.unit||'')+field('Repeat every','every','number',t.repeat?.every||1,'min="1" max="10000" required')+field('Last repeat date (optional)','until','date',t.repeat?.until||'')+'<div id="weekdays" class="wide inline">'+['MO','TU','WE','TH','FR','SA','SU'].map(v=>'<label class="check"><input type="checkbox" value="'+v+'" '+(t.repeat?.days?.includes(v)?'checked':'')+'>'+v+'</label>').join('')+'</div>'+exclusions(t)+'</div><p class="hint" id="taskhint"></p>'+(original?btn('deleteTask','Delete task or series',id,'danger'):''),async()=>{
+  modal(original?'Edit task':preset.title?'Schedule lunch break':'Add a task',(t.repeat&&original?'<p class="hint">Changes apply to the series.'+info+'</p>':info?'<p class="hint">'+info+'</p>':'')+'<div class="fieldgrid"><label class="wide">Task name<input id="title" maxlength="180" required placeholder="e.g. Review Anki cards" value="'+esc(t.title)+'"></label><label class="wide">Details (optional)<textarea id="taskDetails" rows="4">'+esc(taskDetails(t))+'</textarea></label>'+select('Category','category',categoriesMap,t.category)+select('Scheduling','mode',{flex:'Find an open slot',fixed:'Fixed time'},t.mode)+field('Start date','day','date',t.day,'required')+field('Duration in minutes','mins','number',t.minutes,'required min="1" max="525600" step="any"')+field('Start time','time','time',t.time,'required')+select('Complete within','span',spans,t.span)+select('Repeat','unit',{'':'Does not repeat',...units},t.repeat?.unit||'')+field('Repeat every','every','number',t.repeat?.every||1,'min="1" max="10000" required')+field('Last repeat date (optional)','until','date',t.repeat?.until||'')+'<div id="weekdays" class="wide inline">'+['MO','TU','WE','TH','FR','SA','SU'].map(v=>'<label class="check"><input type="checkbox" value="'+v+'" '+(t.repeat?.days?.includes(v)?'checked':'')+'>'+v+'</label>').join('')+'</div>'+exclusions(t)+'</div><p class="hint" id="taskhint"></p>'+(original?btn('deleteTask','Delete task or series',id,'danger'):''),async()=>{
     let mode=val('mode'),unit=val('unit'),d=val('day'),now=Date.now();if(val('until')&&val('until')<d)throw Error('The repeat end must follow the start date.');
-    let change={...t,...exclusionValues(),title:val('title').trim(),day:d,minutes:+val('mins'),category:val('category'),mode,time:mode==='flex'?'00:00':val('time'),span:val('span'),repeat:unit?{...t.repeat,unit,every:+val('every'),until:val('until')||null,days:unit==='week'?[...$('#weekdays').querySelectorAll('input:checked')].map(x=>x.value):[]}:null};
+    let change={...t,...exclusionValues(),title:val('title').trim(),details:val('taskDetails').trim(),day:d,minutes:+val('mins'),category:val('category'),mode,time:mode==='flex'?'00:00':val('time'),span:val('span'),repeat:unit?{...t.repeat,unit,every:+val('every'),until:val('until')||null,days:unit==='week'?[...$('#weekdays').querySelectorAll('input:checked')].map(x=>x.value):[]}:null};
     if(!change.title)throw Error('Enter a task name.');if(mode==='flex'){change.zone='';change.available=t.available||(d===key(new Date())?Math.ceil(now/MIN)*MIN:0);change.allDay=false}
     if(original&&t.allDay&&change.minutes!==t.minutes){change.allDay=false}
     if(original&&(t.day!==d||t.repeat?.unit!==unit||val('until')!==(t.repeat?.until||'')))delete change.untilStamp;
@@ -2239,7 +2245,9 @@ function settings(){
 }
 function details(id){const p=dataPlan(day);let o=p.rows.find(r=>r.id===id);if(!o)return;
  const done=state.done[id],focus=tracked(state,id),dist=tracked(state,id,'distraction'),remaining=Math.max(0,o.minutes*MIN-focus),now=Date.now();
- modal(o.task.title,'<p class="hint">'+esc(day)+' · '+(o.task.allDay?'All day':hm(new Date(o.start))+' – '+hm(new Date(o.end)))+'</p>'+[['Estimated',duration(o.minutes*MIN)],['Tracked on task',duration(focus)],['Distracted',duration(dist)],['Remaining estimate',done?'0m':duration(remaining)]].map(([n,v])=>'<div class="row"><span>'+n+'</span><strong>'+v+'</strong></div>').join('')+(o.task.location?'<p class="hint">Location: '+esc(o.task.location)+'</p>':'')+'<div class="inline" style="margin-top:15px">'+(!done&&!o.task.allDay&&o.start>now&&state.live?.id!==id?btn('startEarly','Start now',id):'')+(state.held[id]?.left>0&&state.live?.id!==id?btn('resume','Resume task',id):'')+btn(done?'reopen':'finish',done?'Reopen':'Mark complete',id)+(o.task.goalId?btn('goal','Edit goal',o.task.goalId):btn('edit','Edit task or series',o.task.id))+(o.task.mode==='flex'&&!done&&remaining>0&&o.start<now?btn('refit','Find a catch-up slot',id):'')+'</div>',null)
+ const notes=taskDetails(o.task);
+ const detailText=notes.trim()?'<section><h3>Task details</h3><p class="task-details-text">'+esc(notes)+'</p></section>':'';
+ modal(o.task.title,detailText+'<p class="hint">'+esc(day)+' · '+(o.task.allDay?'All day':hm(new Date(o.start))+' – '+hm(new Date(o.end)))+'</p>'+[['Estimated',duration(o.minutes*MIN)],['Tracked on task',duration(focus)],['Distracted',duration(dist)],['Remaining estimate',done?'0m':duration(remaining)]].map(([n,v])=>'<div class="row"><span>'+n+'</span><strong>'+v+'</strong></div>').join('')+(o.task.location?'<p class="hint">Location: '+esc(o.task.location)+'</p>':'')+'<div class="inline" style="margin-top:15px">'+(!done&&!o.task.allDay&&o.start>now&&state.live?.id!==id?btn('startEarly','Start now',id):'')+(state.held[id]?.left>0&&state.live?.id!==id?btn('resume','Resume task',id):'')+btn(done?'reopen':'finish',done?'Reopen':'Mark complete',id)+(o.task.goalId?btn('goal','Edit goal',o.task.goalId):btn('edit','Edit task or series',o.task.id))+(o.task.mode==='flex'&&!done&&remaining>0&&o.start<now?btn('refit','Find a catch-up slot',id):'')+'</div>',null)
 }
 async function miniWindow(){
  if(mini&&!mini.closed){mini.focus();return}
