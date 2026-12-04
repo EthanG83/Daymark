@@ -1257,6 +1257,10 @@ body{ text-shadow:var(--text-edge,none) }button,input,select,textarea,.calEvent{
 #agenda .entry.dragBefore { box-shadow: 0 -4px var(--ink); }
 #agenda .entry.dragAfter { box-shadow: 0 4px var(--ink); }
 #agenda .hourSlot.dragSlot { outline: 0; box-shadow: inset 0 -4px var(--ink); }
+
+.bulk-task-list { max-height: min(42vh, 420px); overflow: auto; margin-block: 8px; }
+.bulk-task { padding: 8px 4px; border-bottom: 1px solid var(--line); }
+.bulk-task small { display: block; margin-top: 3px; }
 </style><title>Daymark · Daily planner</title><!-- PDF.js license
 
                                  Apache License
@@ -2067,7 +2071,7 @@ function libraryView(){
  let body;if(libView==='list'){body=days.map((d,i)=>groups[i].length?'<h3 class="slot">'+esc(formatDate(d,{weekday:'long',month:'short',day:'numeric'}))+'</h3>'+groups[i].map(o=>'<div class="taskrow" data-task-color style="--task-color:'+taskColor(o)+'"><div><strong>'+esc(o.task.title)+'</strong><div class="detail">'+(o.unscheduled?'Unscheduled':o.task.allDay?'All day':hm(new Date(o.start))+' – '+hm(new Date(o.end)))+'</div></div>'+btn('edit','Edit',o.task.id)+'</div>').join(''):'').join('')||'<p class="hint">No tasks in this period.</p>'}
  else if(libPeriod==='month'){body='<div class="calScroll"><div class="monthGrid">'+['Sun','Mon','Tue','Wed','Thu','Fri','Sat'].map(n=>'<b>'+n+'</b>').join('')+'<div></div>'.repeat(date(days[0]).getDay())+days.map((d,i)=>'<section><strong>'+date(d).getDate()+'</strong>'+groups[i].map(o=>eventButton(o)).join('')+'</section>').join('')+'</div></div>'}
  else body=timedColumns(days,groups);
- return '<div class="panel"><div class="panelhead"><h2>Task library</h2><div class="inline">'+select('Range','libRange',{day:'Daily',week:'Weekly',month:'Monthly'},libPeriod)+select('View','libLayout',{list:'List',calendar:'Calendar'},libView)+'</div></div><div class="inline libControls">'+btn('libPrev','Previous')+btn('libToday','Today')+btn('libNext','Next')+'<input id="libDate" type="date" aria-label="Library date" value="'+day+'">'+btn('allTasks','All saved tasks')+'</div>'+body+'</div>'
+ return '<div class="panel"><div class="panelhead"><h2>Task library</h2><div class="inline">'+select('Range','libRange',{day:'Daily',week:'Weekly',month:'Monthly'},libPeriod)+select('View','libLayout',{list:'List',calendar:'Calendar'},libView)+'</div></div><div class="inline libControls">'+btn('libPrev','Previous')+btn('libToday','Today')+btn('libNext','Next')+'<input id="libDate" type="date" aria-label="Library date" value="'+day+'">'+btn('allTasks','All saved tasks')+btn('bulkDeleteTasks','Bulk delete tasks')+'</div>'+body+'</div>'
 }
 function renderOther(){
   if(page==='tasks')$('#other').innerHTML=libraryView();
@@ -2262,7 +2266,45 @@ function resetDay(s,d){
   const keep=[];if(log.start<lo)keep.push({...log,end:lo});if(log.end>hi)keep.push({...log,start:hi});return keep
  });
 }
+function removeTasks(s,ids){
+ const oldCount=s.tasks.length;
+ s.tasks=s.tasks.filter(task=>!ids.has(task.id));
+ const liveId=s.live?.id;
+ if(liveId&&ids.has(liveId.slice(0,liveId.lastIndexOf('@'))))stop(s,Date.now());
+ return oldCount-s.tasks.length;
+}
+function bulkDeleteTasks(){
+ const tasks=[...state.tasks].sort((a,b)=>a.day.localeCompare(b.day)||a.title.localeCompare(b.title));
+ if(!tasks.length){modal('Bulk delete tasks','<p>No saved tasks.</p>',null);return}
+ const choices=tasks.map((task,i)=>'<label class="check bulk-task"><input type="checkbox" name="bulkTask" value="'+i+'"><span><strong>'+esc(task.title)+'</strong><small class="detail">'+esc(formatDate(task.day,{month:'short',day:'numeric',year:'numeric'}))+' · '+esc(task.category)+(task.repeat?' · Repeating series':'')+'</small></span></label>').join('');
+ modal('Bulk delete tasks','<label class="check"><input type="checkbox" id="selectAllTasks">Select all saved tasks</label><div class="bulk-task-list">'+choices+'</div><p id="bulkTaskCount" role="status"></p>',()=>{
+  const selected=boxes.filter(box=>box.checked).map(box=>tasks[Number(box.value)]);
+  if(!selected.length)return false;
+  const ids=new Set(selected.map(task=>task.id));
+  modal('Delete '+ids.size+(ids.size===1?' task?':' tasks?'),'<p>Selected tasks and all occurrences of selected repeating series will be removed. Recorded time stays in Insights.</p><ul>'+selected.map(task=>'<li>'+esc(task.title)+'</li>').join('')+'</ul>',async()=>{
+   let removed=0;
+   await transact(s=>{removed=removeTasks(s,ids)});
+   await tick();
+   msg(removed?removed+(removed===1?' task deleted.':' tasks deleted.'):'The selected tasks were already removed.');
+  },'Delete tasks');
+  $('#save').focus();
+  return false;
+ },'Review deletion');
+ const boxes=[...$('#fields').querySelectorAll('[name=bulkTask]')];
+ const selectAll=$('#selectAllTasks');
+ const update=()=>{
+  const count=boxes.filter(box=>box.checked).length;
+  selectAll.checked=count===boxes.length;
+  selectAll.indeterminate=count>0&&count<boxes.length;
+  $('#bulkTaskCount').textContent=count+' selected';
+  $('#save').disabled=count===0;
+ };
+ selectAll.onchange=()=>{for(const box of boxes)box.checked=selectAll.checked;update()};
+ for(const box of boxes)box.onchange=update;
+ update();
+}
 async function action(a,id){
+ if(a==='bulkDeleteTasks'){bulkDeleteTasks();return}
  if(a==='lunch'){editTask('',{title:'Lunch Break',mode:'fixed',category:'Break',time:'12:00'});return}
  if(a==='takeBreak'){
   await transact(s=>{
@@ -2298,7 +2340,7 @@ async function action(a,id){
  if(a==='allTasks'){modal('All saved tasks',state.tasks.map(t=>'<div class="taskrow">'+esc(t.title)+btn('edit','Edit',t.id)+'</div>').join('')||'No saved tasks.',null);return}
  if(['libPrev','libNext','libToday'].includes(a)){const d=date(day),n=a==='libPrev'?-1:1;if(libPeriod==='month'){d.setDate(1);d.setMonth(d.getMonth()+n)}else d.setDate(d.getDate()+n*(libPeriod==='week'?7:1));chooseDay(a==='libToday'?key(new Date()):key(d));return}
  if(a==='moveOcc'){moveOccurrence(id);return}if(a==='record'){measureGoal(id);return}if(a==='history'){goalHistory(id);return}if(a==='add'||a==='edit'){editTask(id);return}if(a==='goal'){goal(id);return}if(a==='import'){importDialog();return}if(a==='details'){details(id);return}
- if(a==='deleteTask'||a==='deleteGoal'){const isTask=a==='deleteTask';modal(isTask?'Delete this task?':'Delete this goal?','<p class="hint">'+(isTask?'This removes the task and its scheduled occurrences. Recorded time stays in Insights.':'This removes the goal. Recorded time stays in Insights.')+'</p>',async()=>{await transact(s=>{if(isTask){s.tasks=s.tasks.filter(t=>t.id!==id);if(s.live?.id.startsWith(id+'@'))stop(s,Date.now())}else{s.goals=s.goals.filter(g=>g.id!==id)}});await tick()},'Delete');return}
+ if(a==='deleteTask'||a==='deleteGoal'){const isTask=a==='deleteTask';modal(isTask?'Delete this task?':'Delete this goal?','<p class="hint">'+(isTask?'This removes the task and its scheduled occurrences. Recorded time stays in Insights.':'This removes the goal. Recorded time stays in Insights.')+'</p>',async()=>{await transact(s=>{if(isTask)removeTasks(s,new Set([id]));else s.goals=s.goals.filter(g=>g.id!==id)});await tick()},'Delete');return}
  if(a==='export'){const snapshot=structuredClone(read());stop(snapshot,Date.now());download('Daymark-'+key(new Date())+'.json',JSON.stringify(snapshot,null,2),'application/json');return}
  if(a==='restore'){$('#restorefile').click();return}
  let completed=false;await transact(s=>{const now=Date.now(),l=s.live;
