@@ -1276,6 +1276,10 @@ body{ text-shadow:var(--text-edge,none) }button,input,select,textarea,.calEvent{
 .mini-controls button { width: 100%; margin: 0; text-align: left; }
 .mini-controls button:disabled { opacity: .5; }
 .mini-readout [hidden] { display: none; }
+
+ .timer-switch { color: var(--canvas-text); font-size: .8rem; }
+ .timer-switch summary { cursor: pointer; padding: 5px 0; }
+ .timer-switch select { width: 100%; margin-bottom: 5px; }
 </style><title>Daymark · Daily planner</title><!-- PDF.js license
 
                                  Apache License
@@ -1801,29 +1805,35 @@ function startTask(s,block,now){
  s.live={id,category:block.task.category,manual:true,block,mode:'focus',since:now,limit:now+left};
  s.beat=now;
 }
+function switchTaskControls(rows,s){
+ const available=rows.filter(o=>o.id!==s.live?.id&&!o.task.allDay&&!s.done[o.id]);
+ if(!available.length)return '';
+ const choices=available.map(o=>'<option value="'+esc(o.id)+'">'+esc(hm(new Date(o.start))+' · '+o.task.title)+'</option>').join('');
+ return '<details class="timer-switch"><summary>Switch task</summary><select data-switch-task aria-label="Task to start">'+choices+'</select>'+btn('switchTask','Start selected task')+'</details>';
+}
 function timerModel(){
  const {now,rows,o,next}=current(),l=state.live;
- const lunch=btn('lunch','Schedule lunch break');
- if(l?.mode==='break')return {title:'Break',count:clockText(l.limit-now),label:'Break timer',sub:'Ends at '+hm(new Date(l.limit)),foot:'',controls:btn('endBreak','End break'),extra:lunch};
+ if(l?.mode==='break')return {title:'Break',count:clockText(l.limit-now),label:'Break timer',sub:'Ends at '+hm(new Date(l.limit)),foot:'',controls:btn('endBreak','End break')};
  if(state.completedPrompt){
   const choices=completionChoices(state,rows,now);
   const choice=(key,label)=>'<button type="button" class="smallbtn" data-action="startAfterCompletion" data-id="'+key+'"'+(choices[key]?'':' disabled')+'>'+label+'</button>';
-  return {title:state.completedPrompt.title,count:'',label:'Task complete',sub:'Choose what to do next.',foot:'',controls:btn('takeBreak','Take a break')+choice('next','Start next task')+choice('current','Start current task'),extra:''};
+  return {title:state.completedPrompt.title,count:'',label:'Task complete',sub:'Choose what to do next.',foot:'',controls:btn('takeBreak','Take a break')+choice('next','Start next task')+choice('current','Start current task')};
  }
  const paused=rows.find(x=>state.held[x.id]&&!state.done[x.id]&&x.start<=now&&x.end>now);
  const active=o||paused,remaining=l?.mode==='between'?l.left:l?l.limit-now:paused?(state.held[paused.id]?.left??paused.end-now):next?next.start-now:0;
  let controls=l?.mode==='between'?btn('resume','Resume task',l.id)+btn('finish','Mark complete',l.id):o?btn('toggle',l.mode==='distraction'?'Back on task':'Mark distraction')+btn('pause','Pause timer')+btn('finish','Mark complete',o.id):paused?btn('resume','Resume task',paused.id)+btn('finish','Mark complete',paused.id):btn('add','Add a task');
  if(active)controls+=btn('resetTimer','Reset timer',active.id);
  controls+=btn('takeBreak','Take a break');
+ if(l?.mode==='between')controls+=switchTaskControls(rows,state);
  const over=!!active&&remaining<0;
  return {title:active?.task.title||(next?'Between tasks':'No active task'),count:active||next?(over?'+':'')+clockText(Math.abs(remaining)):new Date(now).toLocaleTimeString([], {hour:'numeric',minute:'2-digit'}),
   label:l?.mode==='between'?'Paused · Distracted time':l?.mode==='distraction'?'Distraction timer active':over?'Over time':o?(o.task.category==='Break'?'Scheduled break':'Session in progress'):paused?'Tracking paused':next?'Next block in':'Session timer',
   sub:l?.mode==='between'?'Time paused: '+clockText(now-l.since):over?'Mark complete when finished.':l?.manual?'Task timer ends at '+hm(new Date(l.limit)):active?'Scheduled until '+hm(new Date(active.end)):next?'Until '+next.task.title+' at '+hm(new Date(next.start)):'Your local time',
-  foot:next?'Next · '+next.task.title+' at '+hm(new Date(next.start)):active?'Last scheduled block today':'Schedule a block to start timing automatically.',controls,extra:lunch};
+  foot:next?'Next · '+next.task.title+' at '+hm(new Date(next.start)):active?'Last scheduled block today':'Schedule a block to start timing automatically.',controls};
 }
 function dial(){let body='<circle cx="70" cy="70" r="58" fill="none" stroke="#7e9981" stroke-width=".7"/>';for(let i=0;i<60;i++){body+='<path transform="rotate('+i*6+' 70 70)" d="M70 13v'+(i%5===0?9:3)+'" stroke="'+(i%5===0?'#d6e6bc':'#839e84')+'" stroke-width="'+(i%5===0?2:1)+'"/>'}body+='<path id="hourhand" d="M70 70V42" stroke="#d8e9bd" stroke-width="4" stroke-linecap="round"/><path id="minhand" d="M70 70V27" stroke="#d8e9bd" stroke-width="2" stroke-linecap="round"/><circle cx="70" cy="70" r="3" fill="#e6f0d3"/>';$('#dialface').innerHTML=body}
 function updateTimer(){let v=timerModel(),now=new Date();$('#clock').textContent=v.count;$('#sessionlabel').textContent=v.label;$('#sessiontitle').textContent=v.title;$('#sessionsub').textContent=v.sub;
-  const controls='<span>'+esc(v.foot)+'</span><span class="timerbuttons">'+v.controls+v.extra+'</span>';if($('#timeractions').innerHTML!==controls&&$('#timeractions').dataset.last!==controls){$('#timeractions').innerHTML=controls;$('#timeractions').dataset.last=controls}
+  const controls='<span>'+esc(v.foot)+'</span><span class="timerbuttons">'+v.controls+'</span>';if($('#timeractions').innerHTML!==controls&&$('#timeractions').dataset.last!==controls){$('#timeractions').innerHTML=controls;$('#timeractions').dataset.last=controls}
   $('#hourhand').setAttribute('transform','rotate('+((now.getHours()%12)*30+now.getMinutes()/2)+' 70 70)');$('#minhand').setAttribute('transform','rotate('+now.getMinutes()*6+' 70 70)');
   document.title=state.live?v.count+' · '+v.title+' | Daymark':'Daymark · Daily planner';
   if(mini&&!mini.closed){
@@ -1847,7 +1857,7 @@ function taskColor(o){
 }
 function row(o){const done=state.done[o.id],active=state.live?.id===o.id;
   const missed=!active&&!done&&!o.task.allDay&&o.task.category!=='Break'&&o.end<=Date.now()&&!completedBy(state,o,Date.now());
-  return '<div style="--task-color:'+taskColor(o)+'" data-start="'+o.start+'" data-end="'+o.end+'" '+('draggable="true" data-occ="'+esc(o.id)+'"')+' class="entry '+(active?'activeentry ':'')+(done?'finished ':'')+'agenda-task'+(missed?' pending-task':'')+'"><span class="when">'+(o.task.allDay?'All day':hm(new Date(o.start)))+'</span><div><strong>'+esc(o.task.title)+'</strong><div class="detail">'+esc(o.task.carryRoot?'Make-up from '+o.task.carryFrom:o.task.goalId?'Daily goal':o.task.category)+' · '+(o.task.allDay?'All day':duration(o.end-o.start))+' · '+(done?'Completed':missed?'Missed':o.task.mode==='flex'?'Flexible':'Fixed time')+'</div></div>'+'<span class="inline">'+(!done&&!active&&!o.task.allDay&&(missed||o.start>Date.now()||state.timerReady?.[o.id]||state.held[o.id]?.left!=null)?btn('startEarly','Start now',o.id):'')+(!o.task.allDay?btn('resetTimer','Reset timer',o.id):'')+btn('moveOcc',missed?'Reschedule':'Move',o.id)+btn('details','Details',o.id)+'</span>'+'</div>'}
+  return '<div style="--task-color:'+taskColor(o)+'" data-start="'+o.start+'" data-end="'+o.end+'" '+('draggable="true" data-occ="'+esc(o.id)+'"')+' class="entry '+(active?'activeentry ':'')+(done?'finished ':'')+'agenda-task'+(missed?' pending-task':'')+'"><span class="when">'+(o.task.allDay?'All day':hm(new Date(o.start)))+'</span><div><strong>'+esc(o.task.title)+'</strong><div class="detail">'+esc(o.task.carryRoot?'Make-up from '+o.task.carryFrom:o.task.goalId?'Daily goal':o.task.category)+' · '+(o.task.allDay?'All day':duration(o.end-o.start))+' · '+(done?'Completed':missed?'Missed':o.task.mode==='flex'?'Flexible':'Fixed time')+'</div></div>'+'<span class="inline">'+(!done&&!active&&!o.task.allDay&&(state.live?.mode==='between'||missed||o.start>Date.now()||state.timerReady?.[o.id]||state.held[o.id]?.left!=null)?btn(state.held[o.id]?'resume':'startEarly',state.held[o.id]?'Resume task':'Start now',o.id):'')+(!o.task.allDay?btn('resetTimer','Reset timer',o.id):'')+btn('moveOcc',missed?'Reschedule':'Move',o.id)+btn('details','Details',o.id)+'</span>'+'</div>'}
 function dailyBlocks(){
  return state.goals.filter(g=>g.period==='day').map(g=>({id:'goal-'+g.id,goalId:g.id,title:g.name,day:g.startDay||'1970-01-01',time:'00:00',goalTime:g.time||state.settings.begin,placements:g.placements,skipDays:g.skipDays,skipDates:g.skipDates,minutes:g.minutes,category:g.category||'Personal',span:'day',mode:'fixed',repeat:{every:1,unit:'day'}}))
 }
@@ -2032,7 +2042,7 @@ function rollYesterday(s,now){
  if(previousCarryCheck===signature)return false;
  const p=dataPlan(yesterday),existing=new Set(s.tasks.map(t=>t.id)),add=[];
  for(const o of p.rows.concat(p.missed)){
- if(o.task.category==='Break'||o.end>midnight||completedBy(s,o,midnight)||s.done[o.id]||s.done[o.task.carryRoot]||(s.live?.id===o.id||s.live?.resume?.id===o.id))continue;
+ if(['Personal','Break'].includes(o.task.category)||o.end>midnight||completedBy(s,o,midnight)||s.done[o.id]||s.done[o.task.carryRoot]||(s.live?.id===o.id||s.live?.resume?.id===o.id))continue;
  const root=o.task.carryRoot||o.id,id='makeup:'+root+':'+today;if(existing.has(id))continue;
  let spent=tracked(s,o.id,'focus',now)/MIN;
  // A refitted or shortened block may already represent only the remaining estimate.
@@ -2175,11 +2185,11 @@ function taskDetails(task){
  const value=task.details??task.description??task.notes??original?.details??original?.description??original?.notes;
  return typeof value==='string'?value:'';
 }
-function editTask(id,preset={}){
-  let t=state.tasks.find(t=>t.id===id)||{id:crypto.randomUUID(),day,title:'',mode:'flex',category:'Study',minutes:30,time:'09:00',span:'day',...preset};
+function editTask(id){
+  let t=state.tasks.find(t=>t.id===id)||{id:crypto.randomUUID(),day,title:'',mode:'flex',category:'Study',minutes:30,time:'09:00',span:'day'};
   const original=state.tasks.some(x=>x.id===t.id);
   const info=t.zone?' · Times shown in '+esc(t.zone):'';
-  modal(original?'Edit task':preset.title?'Schedule lunch break':'Add a task',(t.repeat&&original?'<p class="hint">Changes apply to the series.'+info+'</p>':info?'<p class="hint">'+info+'</p>':'')+'<div class="fieldgrid"><label class="wide">Task name<input id="title" maxlength="180" required placeholder="e.g. Review Anki cards" value="'+esc(t.title)+'"></label><label class="wide">Details (optional)<textarea id="taskDetails" rows="4">'+esc(taskDetails(t))+'</textarea></label>'+select('Category','category',categoriesMap,t.category)+select('Scheduling','mode',{flex:'Find an open slot',fixed:'Fixed time'},t.mode)+field('Start date','day','date',t.day,'required')+field('Duration in minutes','mins','number',t.minutes,'required min="1" max="525600" step="any"')+field('Start time','time','time',t.time,'required')+select('Complete within','span',spans,t.span)+select('Repeat','unit',{'':'Does not repeat',...units},t.repeat?.unit||'')+field('Repeat every','every','number',t.repeat?.every||1,'min="1" max="10000" required')+field('Last repeat date (optional)','until','date',t.repeat?.until||'')+'<div id="weekdays" class="wide inline">'+['MO','TU','WE','TH','FR','SA','SU'].map(v=>'<label class="check"><input type="checkbox" value="'+v+'" '+(t.repeat?.days?.includes(v)?'checked':'')+'>'+v+'</label>').join('')+'</div>'+exclusions(t)+'</div><p class="hint" id="taskhint"></p>'+(original?btn('deleteTask','Delete task or series',id,'danger'):''),async()=>{
+  modal(original?'Edit task':'Add a task',(t.repeat&&original?'<p class="hint">Changes apply to the series.'+info+'</p>':info?'<p class="hint">'+info+'</p>':'')+'<div class="fieldgrid"><label class="wide">Task name<input id="title" maxlength="180" required placeholder="e.g. Review Anki cards" value="'+esc(t.title)+'"></label><label class="wide">Details (optional)<textarea id="taskDetails" rows="4">'+esc(taskDetails(t))+'</textarea></label>'+select('Category','category',categoriesMap,t.category)+select('Scheduling','mode',{flex:'Find an open slot',fixed:'Fixed time'},t.mode)+field('Start date','day','date',t.day,'required')+field('Duration in minutes','mins','number',t.minutes,'required min="1" max="525600" step="any"')+field('Start time','time','time',t.time,'required')+select('Complete within','span',spans,t.span)+select('Repeat','unit',{'':'Does not repeat',...units},t.repeat?.unit||'')+field('Repeat every','every','number',t.repeat?.every||1,'min="1" max="10000" required')+field('Last repeat date (optional)','until','date',t.repeat?.until||'')+'<div id="weekdays" class="wide inline">'+['MO','TU','WE','TH','FR','SA','SU'].map(v=>'<label class="check"><input type="checkbox" value="'+v+'" '+(t.repeat?.days?.includes(v)?'checked':'')+'>'+v+'</label>').join('')+'</div>'+exclusions(t)+'</div><p class="hint" id="taskhint"></p>'+(original?btn('deleteTask','Delete task or series',id,'danger'):''),async()=>{
     let mode=val('mode'),unit=val('unit'),d=val('day'),now=Date.now();if(val('until')&&val('until')<d)throw Error('The repeat end must follow the start date.');
     let change={...t,...exclusionValues(),title:val('title').trim(),details:val('taskDetails').trim(),day:d,minutes:+val('mins'),category:val('category'),mode,time:mode==='flex'?'00:00':val('time'),span:val('span'),repeat:unit?{...t.repeat,unit,every:+val('every'),until:val('until')||null,days:unit==='week'?[...$('#weekdays').querySelectorAll('input:checked')].map(x=>x.value):[]}:null};
     if(!change.title)throw Error('Enter a task name.');if(mode==='flex'){change.zone='';change.available=t.available||(d===key(new Date())?Math.ceil(now/MIN)*MIN:0);change.allDay=false}
@@ -2310,12 +2320,28 @@ function details(id){const p=dataPlan(day);let o=p.rows.find(r=>r.id===id);if(!o
  const detailText=notes.trim()?'<section><h3>Task details</h3><p class="task-details-text">'+esc(notes)+'</p></section>':'';
  modal(o.task.title,detailText+'<p class="hint">'+esc(day)+' · '+(o.task.allDay?'All day':hm(new Date(o.start))+' – '+hm(new Date(o.end)))+'</p>'+[['Estimated',duration(o.minutes*MIN)],['Tracked on task',duration(focus)],['Distracted',duration(dist)],['Remaining estimate',done?'0m':duration(remaining)]].map(([n,v])=>'<div class="row"><span>'+n+'</span><strong>'+v+'</strong></div>').join('')+(o.task.location?'<p class="hint">Location: '+esc(o.task.location)+'</p>':'')+'<div class="inline" style="margin-top:15px">'+(!done&&!o.task.allDay&&o.start>now&&state.live?.id!==id?btn('startEarly','Start now',id):'')+(state.held[id]?.left!=null&&state.live?.id!==id?btn('resume','Resume task',id):'')+btn(done?'reopen':'finish',done?'Reopen':'Mark complete',id)+(o.task.goalId?btn('goal','Edit goal',o.task.goalId):btn('edit','Edit task or series',o.task.id))+(o.task.mode==='flex'&&!done&&remaining>0&&o.start<now?btn('refit','Find a catch-up slot',id):'')+'</div>',null)
 }
+function copyMiniStyles(doc){
+ for(const sheet of document.styleSheets){
+  const owner=sheet.ownerNode;
+  if(owner?.tagName==='STYLE'){
+   const style=doc.createElement('style');style.textContent=owner.textContent;doc.head.append(style);
+  }else if(owner?.matches('link[rel="stylesheet"]')){
+   const style=doc.createElement('style');
+   try{
+    style.textContent=Array.from(sheet.cssRules,rule=>rule.cssText).join('\n');
+    doc.head.append(style);
+   }catch{
+    const link=doc.createElement('link');link.rel='stylesheet';link.href=owner.href;doc.head.append(link);
+   }
+  }
+ }
+}
 async function miniWindow(){
  if(mini&&!mini.closed){mini.focus();return}
  try{if(window.documentPictureInPicture)mini=await documentPictureInPicture.requestWindow({width:420,height:250})}catch{}
  if(!mini||mini.closed)mini=window.open('','daymarkMini','popup,width=420,height=250');
  if(!mini)throw Error('Allow a pop-up for the mini timer.');
- const doc=mini.document;doc.head.innerHTML='<title>Daymark mini timer</title>';const style=doc.createElement('style');style.textContent=document.querySelector('style').textContent;doc.head.append(style);const layout=doc.createElement('style');layout.textContent=".mini {\n  display: grid;\n  grid-template-columns: minmax(0, 1fr) minmax(116px, 42%);\n  gap: 14px;\n  align-content: start;\n  align-items: start;\n}\n.mini-readout { min-width: 0; overflow-wrap: anywhere; }\n.mini-readout h2 { margin-block: 5px; }\n.mini-controls { display: flex; flex-direction: column; gap: 6px; }\n.mini-controls button { width: 100%; margin: 0; text-align: left; }\n.mini-controls button:disabled { opacity: .5; }\n.mini-readout [hidden] { display: none; }";doc.head.append(layout);doc.body.className='mini';doc.body.id='minibody';doc.body.innerHTML='<div class="mini-readout"><small data-mini="label"></small><h2 data-mini="title"></h2><strong data-mini="count"></strong><small data-mini="sub"></small></div><div class="mini-controls"></div>';applyTheme();doc.body.onclick=guard(async e=>{const b=e.target.closest('[data-action]');if(b){if(b.dataset.action==='add')window.focus();await action(b.dataset.action,b.dataset.id)}});updateTimer()
+ const doc=mini.document;doc.head.innerHTML='<title>Daymark mini timer</title>';copyMiniStyles(doc);const layout=doc.createElement('style');layout.textContent=".mini {\n  display: grid;\n  grid-template-columns: minmax(0, 1fr) minmax(116px, 42%);\n  gap: 14px;\n  align-content: start;\n  align-items: start;\n}\n.mini-readout { min-width: 0; overflow-wrap: anywhere; }\n.mini-readout h2 { margin-block: 5px; }\n.mini-controls { display: flex; flex-direction: column; gap: 6px; }\n.mini-controls button { width: 100%; margin: 0; text-align: left; }\n.mini-controls button:disabled { opacity: .5; }\n.mini-readout [hidden] { display: none; }";layout.textContent+="\n .timer-switch { color: var(--canvas-text); font-size: .8rem; }\n .timer-switch summary { cursor: pointer; padding: 5px 0; }\n .timer-switch select { width: 100%; margin-bottom: 5px; }\n";doc.head.append(layout);doc.body.className='mini';doc.body.id='minibody';doc.body.innerHTML='<div class="mini-readout"><small data-mini="label"></small><h2 data-mini="title"></h2><strong data-mini="count"></strong><small data-mini="sub"></small></div><div class="mini-controls"></div>';applyTheme();doc.body.onclick=guard(async e=>{const b=e.target.closest('[data-action]');if(b){if(b.dataset.action==='add')window.focus();await runActionButton(b)}});updateTimer()
 }
 function resetDay(s,d){
  const lo=+date(d),hi=+shift(date(d),1),p=dataPlan(d);
@@ -2376,7 +2402,6 @@ function bulkDeleteTasks(){
 }
 async function action(a,id){
  if(a==='bulkDeleteTasks'){bulkDeleteTasks();return}
- if(a==='lunch'){editTask('',{title:'Lunch Break',mode:'fixed',category:'Break',time:'12:00'});return}
  if(a==='startAfterCompletion'){
   await transact(s=>{
    if(!s.completedPrompt||s.live)return;
@@ -2444,8 +2469,7 @@ async function action(a,id){
     s.live={id:l.id,category:l.category,mode:'between',manual:true,block,left,since:now,limit:Number.MAX_SAFE_INTEGER};
   }
   if((a==='resume'||a==='startEarly')&&l?.mode!=='break'){
-    if(l&&l.id!==id)throw Error('Mark the current task complete before starting another task.');
-    if(s.completedPrompt)throw Error('Choose Start next task or Start current task in the timer.');
+    if(l&&l.id!==id&&l.mode!=='between')throw Error('Mark the current task complete before starting another task.');
     const block=(l?.id===id&&l.block)||dataPlan(day).rows.find(o=>o.id===id)||current().rows.find(o=>o.id===id);
     if(block&&!block.task.allDay&&!s.done[id])startTask(s,block,now);
   }
@@ -2460,6 +2484,13 @@ async function action(a,id){
     if(s.pins)delete s.pins[id];s.moves[id]={after,minutes:left};delete s.held[id];
   }
  });if($('#dialog').open)closeModal();await tick();if(a==='resetTimer')msg('Timer reset to its full duration.');if(completed)celebrate(state.settings.effect);if(a==='refit')msg('Remaining time replanned within its original deadline.')
+}
+function runActionButton(button){
+ if(button.dataset.action==='switchTask'){
+  const selection=button.closest('.timer-switch').querySelector('[data-switch-task]');
+  return action('startEarly',selection.value);
+ }
+ return action(button.dataset.action,button.dataset.id);
 }
 document.addEventListener('click',guard(async e=>{let b=e.target.closest('button');if(!b)return;
  if(b.dataset.page){page=b.dataset.page;render(true);return}
