@@ -1280,6 +1280,18 @@ body{ text-shadow:var(--text-edge,none) }button,input,select,textarea,.calEvent{
  .timer-switch { color: var(--canvas-text); font-size: .8rem; }
  .timer-switch summary { cursor: pointer; padding: 5px 0; }
  .timer-switch select { width: 100%; margin-bottom: 5px; }
+
+.replay-lane { display:grid; grid-template-columns:5.5rem 1fr; gap:10px; align-items:center; margin:12px 0; }
+.replay-track { height:22px; position:relative; border-radius:5px; background:var(--wash); }
+.replay-segment { position:absolute; top:3px; bottom:3px; min-width:2px; background:var(--segment); border-radius:3px; }
+.replay-marker { position:absolute; top:-4px; bottom:-4px; width:2px; background:var(--canvas-text); pointer-events:none; }
+.replay-legend { display:flex; flex-wrap:wrap; gap:6px 14px; margin-block:14px; font-size:.78rem; }
+.replay-legend span::before { content:''; display:inline-block; width:.65em; height:.65em; border-radius:50%; background:var(--segment); margin-inline-end:.35em; }
+#replaySlider { width:100%; accent-color:var(--ink); padding:0; }
+#replayTime { font-variant-numeric:tabular-nums; margin-inline-start:.6em; }
+.replay-readout { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; margin-top:10px; }
+.replay-readout > div { background:var(--wash); border-radius:6px; padding:9px; overflow-wrap:anywhere; }
+.replay-readout p { margin-bottom:0; }
 </style><title>Daymark · Daily planner</title><!-- PDF.js license
 
                                  Apache License
@@ -1832,6 +1844,23 @@ function timerModel(){
   foot:next?'Next · '+next.task.title+' at '+hm(new Date(next.start)):active?'Last scheduled block today':'Schedule a block to start timing automatically.',controls};
 }
 function dial(){let body='<circle cx="70" cy="70" r="58" fill="none" stroke="#7e9981" stroke-width=".7"/>';for(let i=0;i<60;i++){body+='<path transform="rotate('+i*6+' 70 70)" d="M70 13v'+(i%5===0?9:3)+'" stroke="'+(i%5===0?'#d6e6bc':'#839e84')+'" stroke-width="'+(i%5===0?2:1)+'"/>'}body+='<path id="hourhand" d="M70 70V42" stroke="#d8e9bd" stroke-width="4" stroke-linecap="round"/><path id="minhand" d="M70 70V27" stroke="#d8e9bd" stroke-width="2" stroke-linecap="round"/><circle cx="70" cy="70" r="3" fill="#e6f0d3"/>';$('#dialface').innerHTML=body}
+function updateCockpit(el,now){
+ const live=state.live, block=live?.block;
+ const paused=live?.mode==='between', resting=live?.mode==='break';
+ const remaining=paused?live.left:live?live.limit-now:0;
+ const estimate=resting?defaultBreakMinutes()*MIN:block?block.end-block.start:0;
+ const progress=estimate?Math.max(0,Math.min(1,1-remaining/estimate)):0;
+ const ring=el.querySelector('.cockpit-ring');
+ ring.style.setProperty('--progress',(progress*100)+'%');
+ ring.setAttribute('aria-valuenow',String(Math.round(progress*100)));
+ el.classList.toggle('cockpit-overtime',!!block&&!resting&&!paused&&remaining<0);
+ const preview=el.querySelector('[data-mini=next]');
+ const next=state.completedPrompt?completionChoices(state,dataPlan(key(new Date(now))).rows,now).next:current().next;
+ preview.textContent=next?'Next · '+hm(new Date(next.start))+' · '+next.task.title:'';
+ preview.hidden=!next;
+ const emblem=el.querySelector('.cockpit-logo');
+ emblem.ownerDocument.querySelector('#daymark-accent feColorMatrix')?.setAttribute('values',logoMatrix.getAttribute('values'));
+}
 function updateTimer(){let v=timerModel(),now=new Date();$('#clock').textContent=v.count;$('#sessionlabel').textContent=v.label;$('#sessiontitle').textContent=v.title;$('#sessionsub').textContent=v.sub;
   const controls='<span>'+esc(v.foot)+'</span><span class="timerbuttons">'+v.controls+'</span>';if($('#timeractions').innerHTML!==controls&&$('#timeractions').dataset.last!==controls){$('#timeractions').innerHTML=controls;$('#timeractions').dataset.last=controls}
   $('#hourhand').setAttribute('transform','rotate('+((now.getHours()%12)*30+now.getMinutes()/2)+' 70 70)');$('#minhand').setAttribute('transform','rotate('+now.getMinutes()*6+' 70 70)');
@@ -1841,9 +1870,11 @@ function updateTimer(){let v=timerModel(),now=new Date();$('#clock').textContent
    if(el){
     for(const [name,value] of Object.entries({label:v.label,title:v.title,count:v.count,sub:v.sub})){
      const field=el.querySelector('[data-mini='+name+']');
-     field.textContent=value;
-     field.hidden=!value;
+     const display=name==='count'&&el.classList.contains('cockpit-small')&&!value?'Done':value;
+     field.textContent=display;
+     field.hidden=!display;
     }
+    updateCockpit(el,now.getTime());
     const buttons=el.querySelector('.mini-controls');
     if(buttons.dataset.view!==v.controls){buttons.innerHTML=v.controls;buttons.dataset.view=v.controls}
    }
@@ -2115,8 +2146,103 @@ function renderToday(){const p=dataPlan(day),rows=p.rows,[a,b]=[+date(day),+shif
   $('#balance').innerHTML=balance.map(([label,ms,c])=>'<div class="row"><span><b class="swatch" style="background:'+c+'"></b>'+label+'</span><strong>'+duration(ms)+'</strong></div>').join('');
   $('#goalpeek').innerHTML=state.goals.length?state.goals.slice(0,3).map(g=>goalCard(g)).join(''):'<p class="detail">Set a time target for study, work, or another part of your day.</p>'+btn('goal','Create a goal','','text');
 }
+const replayColors={focus:'#78cf9e',break:'#43b9cc',distraction:'#edaa64',overtime:'#ec7185'};
+function dayActivity(selectedDay){
+ const start=+date(selectedDay),end=+shift(date(selectedDay),1),now=Date.now();
+ const clip=item=>({...item,start:Math.max(start,item.start),end:Math.min(end,item.end)});
+ const planned=dataPlan(selectedDay).rows.filter(o=>!o.task.allDay).map(clip);
+ const titles=new Map(planned.map(o=>[o.id,o.task.title]));
+ const storedTitles=new Map(state.tasks.map(t=>[t.id,t.title]));
+ const live=state.live;
+ const logs=live?[...state.logs,{...live,start:live.since,end:live.mode==='break'?Math.min(now,live.limit):now,overtimeAfter:live.limit}]:state.logs;
+ const actual=logs.filter(l=>l.start<end&&l.end>start).map(l=>{
+  const mode=l.mode==='break'||l.mode==='focus'&&l.category==='Break'?'break':l.mode==='focus'?'focus':'distraction';
+  const title=titles.get(l.id)||live?.id===l.id&&live.block?.task.title||storedTitles.get(l.id.slice(0,l.id.lastIndexOf('@')))||'';
+  return {...clip(l),mode,title};
+ }).filter(l=>l.end>l.start).sort((a,b)=>a.start-b.start);
+ return {start,end,planned,actual};
+}
+function replaySegments(log){
+ const split=log.overtimeAfter;
+ if(log.mode!=='focus'||!Number.isFinite(split)||split>=log.end)return [log];
+ const overtime={...log,start:Math.max(log.start,split),mode:'overtime'};
+ return split<=log.start?[overtime]:[{...log,end:split},overtime];
+}
+function showDayReplay(selectedDay){
+ const {start,end,planned,actual}=dayActivity(selectedDay);
+ const data=actual.flatMap(replaySegments);
+ const label={focus:'Focused',break:'Break',distraction:'Distracted',overtime:'Overtime'};
+ const segment=(item,color,title)=>'<span class="replay-segment" title="'+esc(title)+'" style="--segment:'+color+';left:'+((item.start-start)/(end-start)*100)+'%;width:'+((item.end-item.start)/(end-start)*100)+'%"></span>';
+ const lane=(name,items)=>'<div class="replay-lane"><strong>'+name+'</strong><div class="replay-track" aria-hidden="true">'+items.join('')+'<span class="replay-marker"></span></div></div>';
+ const timeLabel=selectedDay===key(new Date())?'Today':formatDate(selectedDay,{weekday:'long',month:'short',day:'numeric'});
+ const legend=Object.entries(label).map(([mode,name])=>'<span style="--segment:'+replayColors[mode]+'">'+name+'</span>').join('');
+ modal('Day Replay','<p>'+esc(timeLabel)+'</p>'+lane('Planned',planned.map(o=>segment(o,taskColors[o.task.category]||'var(--ink)',o.task.title)))+lane('Recorded',data.map(l=>segment(l,replayColors[l.mode],label[l.mode]+(l.title?' · '+l.title:''))))+'<div class="replay-legend">'+legend+'</div><label>Replay time <output id="replayTime"></output><input id="replaySlider" type="range" min="0" max="'+(Math.ceil((end-start)/MIN)-1)+'" step="1"></label><div class="replay-readout" aria-live="polite"><div><strong>Planned</strong><p id="replayPlanned"></p></div><div><strong>Recorded</strong><p id="replayActual"></p></div></div>',null);
+ const slider=$('#replaySlider');
+ const first=Math.min(planned[0]?.start??end,actual[0]?.start??end);
+ slider.value=Math.max(0,Math.floor(((first<end?first:start)-start)/MIN));
+ const scrub=()=>{
+  const time=start+Number(slider.value)*MIN;
+  const plan=planned.filter(o=>o.start<=time&&time<o.end).map(o=>o.task.title);
+  const recorded=data.filter(l=>l.start<=time&&time<l.end).map(l=>label[l.mode]+(l.title?' · '+l.title:''));
+  const stamp=hm(new Date(time));
+  $('#replayTime').textContent=stamp;
+  slider.setAttribute('aria-valuetext',stamp);
+  $('#replayPlanned').textContent=plan.join(' / ')||'No planned task';
+  $('#replayActual').textContent=recorded.join(' / ')||'No recorded activity';
+  for(const marker of $('#fields').querySelectorAll('.replay-marker'))marker.style.left=((time-start)/(end-start)*100)+'%';
+ };
+ slider.oninput=scrub;scrub();slider.focus();
+}
+function recapData(selectedDay){
+ const {start,end,planned,actual}=dayActivity(selectedDay), focus=actual.filter(l=>l.mode==='focus');
+ const work=dataPlan(selectedDay).rows.filter(o=>o.task.category!=='Break');
+ const completed=work.filter(o=>completedBy(state,o,end)).length;
+ const focusTime=focus.reduce((sum,l)=>sum+l.end-l.start,0);
+ const plannedById=new Map(planned.map(o=>[o.id,o]));
+ let previous=null,longest=null,onPlan=0;
+ for(const entry of focus){
+  const slot=plannedById.get(entry.id);
+  if(slot)onPlan+=Math.max(0,Math.min(entry.end,slot.end)-Math.max(entry.start,slot.start));
+  if(previous?.id===entry.id&&entry.start<=previous.end)previous.end=Math.max(previous.end,entry.end);
+  else previous={...entry};
+  if(!longest||previous.end-previous.start>longest.end-longest.start)longest=previous;
+ }
+ return {
+  date:formatDate(selectedDay,{weekday:'long',month:'long',day:'numeric',year:'numeric'}),
+  title:longest?.title||'',
+  stats:[['Focus time',duration(focusTime)],['Tasks complete',completed+' / '+work.length],['Longest focus session',duration(longest?longest.end-longest.start:0)],['Focus time on schedule',focusTime?Math.round(onPlan/focusTime*100)+'%':'—']]
+ };
+}
+function exportRecap(selectedDay,recap,includeTitle){
+ const canvas=document.createElement('canvas');canvas.width=1080;canvas.height=720;
+ const ctx=canvas.getContext('2d');
+ if(!ctx)throw Error('The recap image could not be created.');
+ const colors=palette(state.settings);
+ ctx.fillStyle=colors['--canvas'];ctx.fillRect(0,0,1080,720);
+ ctx.fillStyle=colors['--ink'];ctx.fillRect(0,0,1080,12);
+ ctx.fillStyle=colors['--canvas-text'];ctx.font='600 58px system-ui';ctx.fillText('Daymark Recap',64,110);
+ ctx.font='30px system-ui';ctx.fillText(recap.date,64,161,952);
+ recap.stats.forEach(([label,value],i)=>{
+  const x=64+i%2*484,y=213+Math.floor(i/2)*166;
+  ctx.fillStyle=colors['--surface'];ctx.fillRect(x,y,460,142);
+  ctx.fillStyle=colors['--canvas-text'];ctx.font='27px system-ui';ctx.fillText(label,x+24,y+42,412);
+  ctx.font='600 48px system-ui';ctx.fillText(value,x+24,y+109,412);
+ });
+ if(includeTitle&&recap.title){ctx.fillStyle=colors['--canvas-text'];ctx.font='26px system-ui';ctx.fillText('Longest session · '+recap.title,64,595,952);}
+ ctx.fillStyle=colors['--canvas-text'];ctx.font='23px system-ui';
+ ctx.fillText('On schedule means focus time within the task’s planned time.',64,666,952);
+ canvas.toBlob(blob=>{if(blob)download('Daymark-Recap-'+selectedDay+'.png',blob,'image/png');else msg('The recap image could not be created.')},'image/png');
+}
+function showDaymarkRecap(selectedDay){
+ const recap=recapData(selectedDay);
+ const titleControl=recap.title?'<label class="check"><input type="checkbox" id="recapIncludeTitle">Include the longest session’s task title</label>':'';
+ modal('Daymark Recap','<p>'+esc(recap.date)+'</p><div class="insightgrid">'+recap.stats.map(([label,value])=>'<div class="stat"><span>'+esc(label)+'</span><strong>'+esc(value)+'</strong></div>').join('')+'</div><p class="hint">On schedule means focus time within the task’s planned time.</p>'+titleControl,()=>{
+  exportRecap(selectedDay,recap,$('#recapIncludeTitle')?.checked);
+  return false;
+ },'Download PNG');
+}
 function insights(){const [a,b]=goalBounds(period,date(day)),t=reportedTime(a,b),stats=[['On task',t.focus],['Overspent',t.overspent],['Breaks',t.break],['Distracted',t.distraction]],cats=categories.map(c=>{const s=totals(state,a,b,c);return [c,s.focus+s.break]});const max=Math.max(1,...cats.map(x=>x[1]));
-  return '<div class="panel"><div class="panelhead"><h2>Time summary</h2><div class="inline"><input type="date" id="reportdate" aria-label="Report date" value="'+day+'"><select id="period" aria-label="Summary period">'+options({day:'Day',week:'Week',month:'Month',year:'Year'},period)+'</select></div></div><p class="detail">'+esc(new Date(a).toLocaleDateString())+' – '+esc(new Date(b-1).toLocaleDateString())+'</p><div class="insightgrid">'+stats.map(([n,v])=>'<div class="stat"><span>'+n+'</span><strong>'+duration(v)+'</strong></div>').join('')+'</div><h3>Time by category</h3>'+cats.map(([n,v])=>'<div class="chartrow"><span>'+n+'</span><div class="bar"><b style="width:'+v/max*100+'%"></b></div><strong>'+duration(v)+'</strong></div>').join('')+'<p class="hint">Overspent is on-task time recorded after the timer reached zero. Distracted time includes gaps between scheduled blocks, paused time, and time marked as distracted.</p></div>'
+  return '<div class="panel"><div class="panelhead"><h2>Time summary</h2><div class="inline"><input type="date" id="reportdate" aria-label="Report date" value="'+day+'"><select id="period" aria-label="Summary period">'+options({day:'Day',week:'Week',month:'Month',year:'Year'},period)+'</select></div></div><div class="inline">'+btn('dayReplay','Day Replay')+btn('daymarkRecap','Daymark Recap')+'</div><p class="detail">'+esc(new Date(a).toLocaleDateString())+' – '+esc(new Date(b-1).toLocaleDateString())+'</p><div class="insightgrid">'+stats.map(([n,v])=>'<div class="stat"><span>'+n+'</span><strong>'+duration(v)+'</strong></div>').join('')+'</div><h3>Time by category</h3>'+cats.map(([n,v])=>'<div class="chartrow"><span>'+n+'</span><div class="bar"><b style="width:'+v/max*100+'%"></b></div><strong>'+duration(v)+'</strong></div>').join('')+'<p class="hint">Overspent is on-task time recorded after the timer reached zero. Distracted time includes gaps between scheduled blocks, paused time, and time marked as distracted.</p></div>'
 }
 let libPeriod=localStorage.getItem('dm-range')||'week',libView=localStorage.getItem('dm-view')||'list';
 function libraryDates(){
@@ -2302,7 +2428,9 @@ function applyTheme(){
  const colors=palette(draft);
  tintLogo(colors['--ink']);
  for(const doc of [document,mini&&!mini.closed?mini.document:null].filter(Boolean)){
- for(const [name,value] of Object.entries(colors))if(doc.documentElement.style.getPropertyValue(name)!==value)doc.documentElement.style.setProperty(name,value)}
+ for(const [name,value] of Object.entries(colors))if(doc.documentElement.style.getPropertyValue(name)!==value)doc.documentElement.style.setProperty(name,value);
+ if(doc!==document)doc.querySelector('#daymark-accent feColorMatrix')?.setAttribute('values',logoMatrix.getAttribute('values'));
+ }
  document.body.classList.toggle('folded',!!state.settings.folded);$('#fold').setAttribute('aria-expanded',String(!state.settings.folded))
 }
 function settings(){
@@ -2336,12 +2464,35 @@ function copyMiniStyles(doc){
   }
  }
 }
+async function cockpitLogoSource(mark){
+ if(mark.src.startsWith('data:'))return mark.src;
+ try{
+  await mark.decode();
+  const canvas=document.createElement('canvas');
+  canvas.width=mark.naturalWidth;canvas.height=mark.naturalHeight;
+  canvas.getContext('2d').drawImage(mark,0,0);
+  return canvas.toDataURL('image/png');
+ }catch{return mark.src}
+}
 async function miniWindow(){
  if(mini&&!mini.closed){mini.focus();return}
- try{if(window.documentPictureInPicture)mini=await documentPictureInPicture.requestWindow({width:420,height:250})}catch{}
- if(!mini||mini.closed)mini=window.open('','daymarkMini','popup,width=420,height=250');
+ try{if(window.documentPictureInPicture)mini=await documentPictureInPicture.requestWindow({width:440,height:300})}catch{}
+ if(!mini||mini.closed)mini=window.open('','daymarkMini','popup,width=440,height=300');
  if(!mini)throw Error('Allow a pop-up for the mini timer.');
- const doc=mini.document;doc.head.innerHTML='<title>Daymark mini timer</title>';copyMiniStyles(doc);const layout=doc.createElement('style');layout.textContent=".mini {\n  display: grid;\n  grid-template-columns: minmax(0, 1fr) minmax(116px, 42%);\n  gap: 14px;\n  align-content: start;\n  align-items: start;\n}\n.mini-readout { min-width: 0; overflow-wrap: anywhere; }\n.mini-readout h2 { margin-block: 5px; }\n.mini-controls { display: flex; flex-direction: column; gap: 6px; }\n.mini-controls button { width: 100%; margin: 0; text-align: left; }\n.mini-controls button:disabled { opacity: .5; }\n.mini-readout [hidden] { display: none; }";layout.textContent+="\n .timer-switch { color: var(--canvas-text); font-size: .8rem; }\n .timer-switch summary { cursor: pointer; padding: 5px 0; }\n .timer-switch select { width: 100%; margin-bottom: 5px; }\n";doc.head.append(layout);doc.body.className='mini';doc.body.id='minibody';doc.body.innerHTML='<div class="mini-readout"><small data-mini="label"></small><h2 data-mini="title"></h2><strong data-mini="count"></strong><small data-mini="sub"></small></div><div class="mini-controls"></div>';applyTheme();doc.body.onclick=guard(async e=>{const b=e.target.closest('[data-action]');if(b){if(b.dataset.action==='add')window.focus();await runActionButton(b)}});updateTimer()
+ const doc=mini.document;doc.head.innerHTML='<title>Daymark mini timer</title>';copyMiniStyles(doc);const layout=doc.createElement('style');layout.textContent=".mini {\n  display: grid;\n  grid-template-columns: minmax(0, 1fr) minmax(116px, 42%);\n  gap: 14px;\n  align-content: start;\n  align-items: start;\n}\n.mini-readout { min-width: 0; overflow-wrap: anywhere; }\n.mini-readout h2 { margin-block: 5px; }\n.mini-controls { display: flex; flex-direction: column; gap: 6px; }\n.mini-controls button { width: 100%; margin: 0; text-align: left; }\n.mini-controls button:disabled { opacity: .5; }\n.mini-readout [hidden] { display: none; }";layout.textContent+="\n .timer-switch { color: var(--canvas-text); font-size: .8rem; }\n .timer-switch summary { cursor: pointer; padding: 5px 0; }\n .timer-switch select { width: 100%; margin-bottom: 5px; }\n";layout.textContent+="\n.cockpit-brand { display:flex; align-items:center; gap:10px; margin-bottom:8px; }\n.cockpit-ring { --ring-color:var(--ink); background:conic-gradient(var(--ring-color) var(--progress,0%),var(--line-strong) 0); width:54px; height:54px; padding:4px; border-radius:50%; flex:none; }\n.cockpit-emblem { width:100%; height:100%; border-radius:50%; background:var(--surface); display:grid; place-items:center; }\n.cockpit-logo { width:32px; height:32px; object-fit:contain; filter:url(\"#daymark-accent\"); }\n.cockpit-overtime .cockpit-ring { --ring-color:#ef5969; animation:cockpit-pulse 1.7s ease-in-out infinite; }\n@keyframes cockpit-pulse { 50% { box-shadow:0 0 14px #ef5969aa; } }\n@media(prefers-reduced-motion:reduce) { .cockpit-overtime .cockpit-ring { animation:none; } }\n.cockpit-next { margin-top:10px; }\n.mini .cockpit-compact { margin-left:auto; white-space:nowrap; }\n.mini.cockpit-small { grid-template-columns:minmax(0,1fr); }\n.cockpit-small .mini-controls,.cockpit-small [data-mini=label],.cockpit-small [data-mini=title],.cockpit-small [data-mini=sub],.cockpit-small .cockpit-next { display:none; }\n.cockpit-small .mini-readout { display:grid; grid-template-columns:auto 1fr; gap:8px; align-items:center; }\n.cockpit-small .cockpit-brand { display:contents; }\n.cockpit-small .cockpit-compact { grid-column:1/-1; grid-row:2; justify-self:start; margin:0; }\n.cockpit-small strong { margin:0; font-size:1.9rem; }\n";doc.head.append(layout);doc.body.className='mini';doc.body.id='minibody';doc.body.innerHTML='<div class="mini-readout"><div class="cockpit-brand"><div class="cockpit-ring" role="progressbar" aria-label="Timer progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><div class="cockpit-emblem"></div></div><button class="cockpit-compact" data-cockpit-compact type="button" aria-pressed="false">Compact</button></div><small data-mini="label"></small><h2 data-mini="title"></h2><strong data-mini="count"></strong><small data-mini="sub"></small><small class="cockpit-next" data-mini="next"></small></div><div class="mini-controls"></div>';
+ const mark=$('.brandicon');
+ const icon=doc.createElement('img');icon.alt='';icon.className='cockpit-logo';doc.querySelector('.cockpit-emblem').append(icon);
+ void cockpitLogoSource(mark).then(src=>{icon.src=src});
+ doc.body.append(doc.importNode(logoTint,true));
+ const compact=doc.querySelector('[data-cockpit-compact]');
+ let fullSize=null;
+ compact.onclick=()=>{
+  const small=doc.body.classList.toggle('cockpit-small');
+  compact.textContent=small?'Expand':'Compact';compact.setAttribute('aria-pressed',String(small));
+  try{if(small){fullSize=[mini.outerWidth,mini.outerHeight];mini.resizeTo(235,144)}else if(fullSize)mini.resizeTo(...fullSize)}catch{}
+  updateTimer();
+ };
+ applyTheme();doc.body.onclick=guard(async e=>{const b=e.target.closest('[data-action]');if(b){if(b.dataset.action==='add')window.focus();await runActionButton(b)}});updateTimer()
 }
 function resetDay(s,d){
  const lo=+date(d),hi=+shift(date(d),1),p=dataPlan(d);
@@ -2401,6 +2552,8 @@ function bulkDeleteTasks(){
  update();
 }
 async function action(a,id){
+ if(a==='dayReplay'){showDayReplay(day);return}
+ if(a==='daymarkRecap'){showDaymarkRecap(day);return}
  if(a==='bulkDeleteTasks'){bulkDeleteTasks();return}
  if(a==='startAfterCompletion'){
   await transact(s=>{
