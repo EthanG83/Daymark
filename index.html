@@ -1298,6 +1298,21 @@ body{ text-shadow:var(--text-edge,none) }button,input,select,textarea,.calEvent{
 [data-replay-slider] { width:100%; accent-color:var(--ink); padding:0; }
 [data-replay-recent] ul { margin-bottom:0; padding-inline-start:17px; overflow-wrap:anywhere; }
 .cockpit-alert { color:var(--ink); font-weight:700; margin-top:6px; }
+
+.replay-heading { display:flex; align-items:center; justify-content:space-between; gap:8px; }
+.replay-readout { grid-template-columns:repeat(3,minmax(0,1fr)); }
+.replay-hour-chart { display:grid; grid-auto-flow:column; grid-auto-columns:minmax(24px,1fr); gap:3px; overflow-x:auto; padding:5px 2px; }
+.replay-hour { position:relative; display:grid; grid-template-rows:112px 18px; min-width:0; padding:0; background:transparent; border:1px solid transparent; border-radius:5px; }
+.replay-hour[aria-pressed=true] { border-color:var(--ink); background:var(--wash); }
+.replay-hour-stack { display:flex; flex-direction:column-reverse; justify-content:flex-start; overflow:hidden; background:repeating-linear-gradient(to top,var(--line) 0 1px,transparent 1px 28px); border-radius:3px; }
+.replay-hour-stack span { display:block; flex:none; margin-inline:3px; background:var(--segment); }
+.replay-hour-label { white-space:nowrap; font-size:.65rem; position:relative; z-index:1; text-align:left; }
+.replay-hour-details { padding:0; margin:0; list-style:none; }
+.replay-hour-details li { display:flex; justify-content:space-between; align-items:baseline; gap:12px; padding:8px 0; border-bottom:1px solid var(--line); }
+.replay-hour-details li > span { min-width:0; overflow-wrap:anywhere; border-inline-start:3px solid var(--segment); padding-inline-start:8px; }
+.replay-hour-details li small { opacity:.75; white-space:nowrap; }
+.replay-hour-details li strong { white-space:nowrap; }
+@media(max-width:550px){.replay-readout{grid-template-columns:minmax(0,1fr)}}
 </style><title>Daymark · Daily planner</title><!-- PDF.js license
 
                                  Apache License
@@ -1612,7 +1627,7 @@ function debt(state,rows,now=Date.now()){
     return sum+Math.max(0,elapsed-tracked(state,o.id,'focus',now))
   },0);
 }
-function stop(state,when){let l=state.live;if(l){const end=observedEnd(l,when);if(end>l.since)state.logs.push({id:l.id,category:l.category,mode:l.mode,start:l.since,end,...(l.mode==='focus'&&l.category!=='Break'&&end>l.limit?{overtimeAfter:l.limit}:{})});state.live=null}}
+function stop(state,when){let l=state.live;if(l){const end=observedEnd(l,when);if(end>l.since)state.logs.push({id:l.id,category:l.category,mode:l.mode,start:l.since,end,...(l.block?.task.title?{taskTitle:l.block.task.title}:{}),...(l.mode==='focus'&&l.category!=='Break'&&end>l.limit?{overtimeAfter:l.limit}:{})});state.live=null}}
 function scheduledSession(s,o,now){
  const live={id:o.id,category:o.task.category,mode:'focus',block:o,since:now,limit:o.end};
  if(s.timerReady?.[o.id]){delete s.timerReady[o.id];Object.assign(live,{manual:true,limit:now+(o.end-o.start)})}
@@ -2153,7 +2168,9 @@ function renderToday(){const p=dataPlan(day),rows=p.rows,[a,b]=[+date(day),+shif
   const overview=$('#overviewReplay');if(overview)renderReplay(overview,key(new Date()));
   $('#goalpeek').innerHTML=state.goals.length?state.goals.slice(0,3).map(g=>goalCard(g)).join(''):'<p class="detail">Set a time target for study, work, or another part of your day.</p>'+btn('goal','Create a goal','','text');
 }
-const replayColors={offTask:'#f15b71',focus:'#78cf9e',break:'#43b9cc',distraction:'#edaa64',overtime:'#ec7185'};
+const replayColors={focus:'#78cf9e',break:'#43b9cc',distraction:'#edaa64',overtime:'#ec7185'};
+const replayLabels={focus:'Focused',break:'Break',distraction:'Distracted',overtime:'Overtime'};
+
 function dayActivity(selectedDay){
  const start=+date(selectedDay),end=+shift(date(selectedDay),1),now=Date.now();
  const clip=item=>({...item,start:Math.max(start,item.start),end:Math.min(end,item.end)});
@@ -2161,32 +2178,63 @@ function dayActivity(selectedDay){
  const titles=new Map(planned.map(o=>[o.id,o.task.title]));
  const storedTitles=new Map(state.tasks.map(t=>[t.id,t.title]));
  const live=state.live;
- const logs=live?[...state.logs,{...live,start:live.since,end:live.mode==='break'?Math.min(now,live.limit):now,overtimeAfter:live.limit}]:state.logs;
- const actual=logs.filter(l=>l.start<end&&l.end>start).map(l=>{
+ const logs=live?[...state.logs,{...live,start:live.since,end:live.mode==='break'?Math.min(now,live.limit):now,overtimeAfter:live.limit,taskTitle:live.block?.task.title}]:state.logs;
+ const timed=logs.filter(l=>l.start<end&&l.end>start).map(l=>{
   const mode=l.mode==='break'||l.mode==='focus'&&l.category==='Break'?'break':l.mode==='focus'?'focus':'distraction';
-  const title=titles.get(l.id)||live?.id===l.id&&live.block?.task.title||storedTitles.get(l.id.slice(0,l.id.lastIndexOf('@')))||'';
-  return {...clip(l),mode,title};
+  const title=l.taskTitle||titles.get(l.id)||storedTitles.get(l.id.slice(0,l.id.lastIndexOf('@')))||'';
+  return {...clip(l),mode,title,taskTimed:l.mode!=='break'&&l.mode!=='between'};
  }).filter(l=>l.end>l.start).sort((a,b)=>a.start-b.start);
- return {start,end,planned,actual};
+ const activity=(state.activity||[]).filter(l=>l.start<end&&l.end>start).map(clip);
+ return {start,end,planned,timed,actual:recordedSegments(timed,activity)};
 }
-function replaySegments(log){
- const split=log.overtimeAfter;
- if(log.mode!=='focus'||!Number.isFinite(split)||split>=log.end)return [log];
- const overtime={...log,start:Math.max(log.start,split),mode:'overtime'};
- return split<=log.start?[overtime]:[{...log,end:split},overtime];
+function recordedSegments(timed,activity){
+ const events=[];
+ const add=(items,source)=>{
+  for(const item of items){
+   events.push({at:item.start,enter:true,item,source},{at:item.end,enter:false,item,source});
+  }
+ };
+ add(timed,'timed');add(activity,'activity');
+ events.sort((a,b)=>a.at-b.at);
+ const timer=new Set(),seen=new Set(),result=[];
+ let i=0;
+ while(i<events.length){
+  const start=events[i].at;
+  while(i<events.length&&events[i].at===start){
+   const event=events[i++],active=event.source==='timed'?timer:seen;
+   if(event.enter)active.add(event.item);else active.delete(event.item);
+  }
+  if(i===events.length||!timer.size)continue;
+  const end=events[i].at,run=[...timer].at(-1);
+  const distraction=run.mode==='focus'?[...seen].reverse().find(item=>item.id===run.id):null;
+  if(distraction){
+   result.push({...run,start,end,mode:'distraction',label:distraction.label});
+   continue;
+  }
+  const overtime=run.mode==='focus'&&Number.isFinite(run.overtimeAfter)?run.overtimeAfter:end;
+  if(start<overtime)result.push({...run,start,end:Math.min(end,overtime)});
+  if(overtime<end)result.push({...run,start:Math.max(start,overtime),end,mode:'overtime'});
+ }
+ return result;
+}
+function replayCaption(item){
+ const name=item.label||(item.mode==='break'?'':item.title);
+ return replayLabels[item.mode]+(name?' · '+name:'');
+}
+function replayDuration(ms){
+ const seconds=Math.round(ms/1000), units=[Math.floor(seconds/3600),Math.floor(seconds/60)%60,seconds%60];
+ return units.map((value,i)=>value?value+['h','m','s'][i]:'').filter(Boolean).join(' ')||(ms>0?'<1s':'0s');
 }
 function renderReplay(container,selectedDay){
- const {start,end,planned,actual}=dayActivity(selectedDay);
- const offTask=(state.activity||[]).filter(l=>l.start<end&&l.end>start).map(l=>({...l,start:Math.max(l.start,start),end:Math.min(l.end,end),mode:'offTask'}));
- const data=actual.flatMap(replaySegments).concat(offTask);
- const labels={focus:'Focused',break:'Break',distraction:'Distracted',overtime:'Overtime',offTask:'Off task'};
+ const {start,end,planned,timed,actual}=dayActivity(selectedDay);
+ const active=timed.filter(item=>item.taskTimed&&item.title);
  const segment=(item,color,title)=>'<span class="replay-segment" title="'+esc(title)+'" style="--segment:'+color+';left:'+((item.start-start)/(end-start)*100)+'%;width:'+((item.end-item.start)/(end-start)*100)+'%"></span>';
- const tag=l=>labels[l.mode]+(l.mode==='offTask'?' · '+l.label:l.title?' · '+l.title:'');
+ const lane=(name,role)=>'<div class="replay-lane"><strong>'+name+'</strong><div class="replay-track" data-lane="'+role+'" aria-hidden="true"></div></div>';
  if(container.dataset.day!==selectedDay){
-  const modal=container.id==='fields';
-  container.innerHTML='<p class="hint">'+esc(formatDate(selectedDay,{weekday:'long',month:'short',day:'numeric'}))+'</p><div class="replay-lane"><strong>Planned</strong><div class="replay-track" data-lane="planned" aria-hidden="true"></div></div><div class="replay-lane"><strong>Recorded</strong><div class="replay-track" data-lane="recorded" aria-hidden="true"></div></div><div class="replay-legend">'+Object.entries(labels).map(([mode,label])=>'<span style="--segment:'+replayColors[mode]+'">'+label+'</span>').join('')+'</div><label>Replay time <output data-replay-time></output><input '+(modal?'id="replaySlider" ':'')+' data-replay-slider type="range" min="0" max="'+(Math.ceil((end-start)/MIN)-1)+'" step="1"></label><div class="replay-readout"><div><strong>Planned</strong><p '+(modal?'id="replayPlanned" ':'')+'data-replay-planned></p></div><div><strong>Recorded</strong><p '+(modal?'id="replayActual" ':'')+'data-replay-actual></p><div data-replay-recent></div></div></div>';
+  const modalView=container.id==='fields';
+  container.innerHTML='<div class="replay-heading"><p class="hint">'+esc(formatDate(selectedDay,{weekday:'long',month:'short',day:'numeric'}))+'</p>'+btn('dayReplaySummary','Summary',selectedDay)+'</div>'+lane('Planned','planned')+lane('Active Task','active')+lane('Recorded','recorded')+'<div class="replay-legend">'+Object.entries(replayLabels).map(([mode,label])=>'<span style="--segment:'+replayColors[mode]+'">'+label+'</span>').join('')+'</div><label>Replay time <output data-replay-time></output><input '+(modalView?'id="replaySlider" ':'')+' data-replay-slider type="range" min="0" max="'+(Math.ceil((end-start)/MIN)-1)+'" step="1"></label><div class="replay-readout"><div><strong>Planned</strong><p '+(modalView?'id="replayPlanned" ':'')+'data-replay-planned></p></div><div><strong>Active Task</strong><p data-replay-active></p></div><div><strong>Recorded</strong><p '+(modalView?'id="replayActual" ':'')+'data-replay-actual></p><div data-replay-recent></div></div></div>';
   container.dataset.day=selectedDay;
-  const first=Math.min(planned[0]?.start??end,actual[0]?.start??end,offTask[0]?.start??end);
+  const first=Math.min(planned[0]?.start??end,timed[0]?.start??end);
   container.querySelector('input').value=Math.floor(((first<end?first:start)-start)/MIN);
  }
  const marker='<span class="replay-marker"></span>';
@@ -2195,24 +2243,24 @@ function renderReplay(container,selectedDay){
   if(target.dataset.segments!==markup){target.innerHTML=markup+marker;target.dataset.segments=markup}
  };
  paint('planned',planned.map(o=>segment(o,taskColors[o.task.category]||'var(--ink)',o.task.title)).join(''));
- paint('recorded',data.map(l=>segment(l,replayColors[l.mode],tag(l))).join(''));
+ paint('active',active.map(o=>segment(o,taskColors[o.category]||'var(--ink)',o.title)).join(''));
+ paint('recorded',actual.map(o=>segment(o,replayColors[o.mode],replayCaption(o))).join(''));
  const slider=container.querySelector('[data-replay-slider]');
  const scrub=()=>{
   const time=start+Number(slider.value)*MIN;
-  const plan=planned.filter(o=>o.start<=time&&time<o.end).map(o=>o.task.title);
-  // Compare against the whole selected minute so short distraction samples remain discoverable.
-  const observed=data.filter(l=>l.start<time+MIN&&time<l.end);
-  const distracting=observed.filter(l=>l.mode==='offTask');
-  const recorded=[...new Set((distracting.length?distracting:observed).map(tag))];
+  const tasks=planned.filter(o=>o.start<=time&&time<o.end).map(o=>o.task.title);
+  const working=active.filter(o=>o.start<time+MIN&&time<o.end).map(o=>o.title);
+  const observed=actual.filter(o=>o.start<time+MIN&&time<o.end).map(replayCaption);
   const clock=hm(new Date(time));
   container.querySelector('[data-replay-time]').textContent=clock;
   slider.setAttribute('aria-valuetext',clock);
-  container.querySelector('[data-replay-planned]').textContent=plan.join(' / ')||'No planned task';
-  container.querySelector('[data-replay-actual]').textContent=recorded.join(' / ')||'No recorded activity';
+  container.querySelector('[data-replay-planned]').textContent=tasks.join(' / ')||'No planned task';
+  container.querySelector('[data-replay-active]').textContent=[...new Set(working)].join(' / ')||'No task timed';
+  container.querySelector('[data-replay-actual]').textContent=[...new Set(observed)].join(' / ')||'No recorded activity';
   for(const cursor of container.querySelectorAll('.replay-marker'))cursor.style.left=((time-start)/(end-start)*100)+'%';
  };
  const recent=container.querySelector('[data-replay-recent]');
- const items=offTask.slice(-4).reverse().map(l=>'<li>'+esc(hm(new Date(l.start))+' · '+l.label)+'</li>').join('');
+ const items=actual.filter(l=>l.label).slice(-4).reverse().map(l=>'<li>'+esc(hm(new Date(l.start))+' · '+l.label)+'</li>').join('');
  if(recent.dataset.items!==items){recent.innerHTML=items?'<p class="hint">Recent distractions</p><ul>'+items+'</ul>':'';recent.dataset.items=items}
  slider.oninput=scrub;
  scrub();
@@ -2223,8 +2271,48 @@ function showDayReplay(selectedDay){
  renderReplay($('#fields'),selectedDay);
  $('#replaySlider').focus();
 }
+function replayHourEntries(actual,start,end){
+ const entries=[];
+ for(const item of actual){
+  const a=Math.max(start,item.start),b=Math.min(end,item.end);
+  if(b<=a)continue;
+  const label=replayCaption(item),last=entries.at(-1);
+  if(last?.label===label&&last.end===a)last.end=b;
+  else entries.push({start:a,end:b,label,mode:item.mode});
+ }
+ return entries;
+}
+function showReplaySummary(selectedDay,minute){
+ const {start,end,actual}=dayActivity(selectedDay);
+ const hours=[];
+ for(let a=start;a<end;a+=60*MIN){
+  const b=Math.min(end,a+60*MIN),entries=replayHourEntries(actual,a,b);
+  const totals={focus:0,break:0,distraction:0,overtime:0};
+  for(const entry of entries)totals[entry.mode]+=entry.end-entry.start;
+  hours.push({start:a,end:b,entries,totals});
+ }
+ const chart=hours.map((hour,i)=>{
+  const sum=hour.entries.reduce((ms,entry)=>ms+entry.end-entry.start,0);
+  const blocks=Object.entries(hour.totals).filter(([,ms])=>ms>0).map(([mode,ms])=>'<span style="--segment:'+replayColors[mode]+';height:'+(ms/(hour.end-hour.start)*100)+'%"></span>').join('');
+  const hourName=hm(new Date(hour.start));
+  return '<button type="button" class="replay-hour" data-replay-hour="'+i+'" aria-label="'+esc(hourName+' · '+replayDuration(sum))+'" aria-pressed="false"><span class="replay-hour-stack">'+blocks+'</span><span class="replay-hour-label">'+(i%3===0?esc(hourName):'')+'</span></button>';
+ }).join('');
+ const legend=Object.entries(replayLabels).map(([mode,label])=>'<span style="--segment:'+replayColors[mode]+'">'+label+'</span>').join('');
+ modal('Day Replay Summary','<p>'+esc(formatDate(selectedDay,{weekday:'long',month:'long',day:'numeric',year:'numeric'}))+'</p><div class="replay-hour-chart" role="group" aria-label="Recorded activity by hour">'+chart+'</div><div class="replay-legend">'+legend+'</div><section aria-live="polite"><h3 id="replayHourTitle"></h3><div id="replayHourDetails"></div></section>',null);
+ const buttons=[...$('#fields').querySelectorAll('[data-replay-hour]')];
+ const show=i=>{
+  const hour=hours[i];
+  buttons.forEach((button,index)=>button.setAttribute('aria-pressed',String(index===i)));
+  $('#replayHourTitle').textContent=hm(new Date(hour.start))+' – '+hm(new Date(hour.end));
+  $('#replayHourDetails').innerHTML=hour.entries.length?'<ol class="replay-hour-details">'+hour.entries.map(entry=>'<li><span style="--segment:'+replayColors[entry.mode]+'"><small>'+esc(hm(new Date(entry.start)))+'</small> '+esc(entry.label)+'</span><strong>'+esc(replayDuration(entry.end-entry.start))+'</strong></li>').join('')+'</ol>':'<p class="hint">No recorded activity in this hour.</p>';
+ };
+ buttons.forEach((button,i)=>button.onclick=()=>show(i));
+ const initial=Math.max(0,Math.min(hours.length-1,Math.floor(Number(minute||0)/60)));
+ show(initial);
+ buttons[initial].focus();
+}
 function recapData(selectedDay){
- const {start,end,planned,actual}=dayActivity(selectedDay), focus=actual.filter(l=>l.mode==='focus');
+ const {start,end,planned,actual}=dayActivity(selectedDay), focus=actual.filter(l=>l.mode==='focus'||l.mode==='overtime');
  const work=dataPlan(selectedDay).rows.filter(o=>o.task.category!=='Break');
  const completed=work.filter(o=>completedBy(state,o,end)).length;
  const focusTime=focus.reduce((sum,l)=>sum+l.end-l.start,0);
@@ -2627,6 +2715,11 @@ function bulkDeleteTasks(){
 }
 async function action(a,id){
  if(a==='dayReplay'){showDayReplay(day);return}
+ if(a==='dayReplaySummary'){
+  const replay=$('#dialog').open?$('#fields'):$('#overviewReplay');
+  showReplaySummary(id,replay?.querySelector('[data-replay-slider]')?.value);
+  return;
+ }
  if(a==='daymarkRecap'){showDaymarkRecap(day);return}
  if(a==='bulkDeleteTasks'){bulkDeleteTasks();return}
  if(a==='startAfterCompletion'){
