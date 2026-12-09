@@ -2272,15 +2272,16 @@ function showDayReplay(selectedDay){
  $('#replaySlider').focus();
 }
 function replayHourEntries(actual,start,end){
- const entries=[];
+ const entries=new Map();
  for(const item of actual){
-  const a=Math.max(start,item.start),b=Math.min(end,item.end);
-  if(b<=a)continue;
-  const label=replayCaption(item),last=entries.at(-1);
-  if(last?.label===label&&last.end===a)last.end=b;
-  else entries.push({start:a,end:b,label,mode:item.mode});
+  const time=Math.min(end,item.end)-Math.max(start,item.start);
+  if(time<=0)continue;
+  const label=replayCaption(item);
+  const existing=entries.get(label);
+  if(existing)existing.time+=time;
+  else entries.set(label,{label,mode:item.mode,time});
  }
- return entries;
+ return [...entries.values()].sort((a,b)=>b.time-a.time);
 }
 function showReplaySummary(selectedDay,minute){
  const {start,end,actual}=dayActivity(selectedDay);
@@ -2288,11 +2289,11 @@ function showReplaySummary(selectedDay,minute){
  for(let a=start;a<end;a+=60*MIN){
   const b=Math.min(end,a+60*MIN),entries=replayHourEntries(actual,a,b);
   const totals={focus:0,break:0,distraction:0,overtime:0};
-  for(const entry of entries)totals[entry.mode]+=entry.end-entry.start;
+  for(const entry of entries)totals[entry.mode]+=entry.time;
   hours.push({start:a,end:b,entries,totals});
  }
  const chart=hours.map((hour,i)=>{
-  const sum=hour.entries.reduce((ms,entry)=>ms+entry.end-entry.start,0);
+  const sum=hour.entries.reduce((ms,entry)=>ms+entry.time,0);
   const blocks=Object.entries(hour.totals).filter(([,ms])=>ms>0).map(([mode,ms])=>'<span style="--segment:'+replayColors[mode]+';height:'+(ms/(hour.end-hour.start)*100)+'%"></span>').join('');
   const hourName=hm(new Date(hour.start));
   return '<button type="button" class="replay-hour" data-replay-hour="'+i+'" aria-label="'+esc(hourName+' · '+replayDuration(sum))+'" aria-pressed="false"><span class="replay-hour-stack">'+blocks+'</span><span class="replay-hour-label">'+(i%3===0?esc(hourName):'')+'</span></button>';
@@ -2304,7 +2305,7 @@ function showReplaySummary(selectedDay,minute){
   const hour=hours[i];
   buttons.forEach((button,index)=>button.setAttribute('aria-pressed',String(index===i)));
   $('#replayHourTitle').textContent=hm(new Date(hour.start))+' – '+hm(new Date(hour.end));
-  $('#replayHourDetails').innerHTML=hour.entries.length?'<ol class="replay-hour-details">'+hour.entries.map(entry=>'<li><span style="--segment:'+replayColors[entry.mode]+'"><small>'+esc(hm(new Date(entry.start)))+'</small> '+esc(entry.label)+'</span><strong>'+esc(replayDuration(entry.end-entry.start))+'</strong></li>').join('')+'</ol>':'<p class="hint">No recorded activity in this hour.</p>';
+  $('#replayHourDetails').innerHTML=hour.entries.length?'<ol class="replay-hour-details">'+hour.entries.map(entry=>'<li><span style="--segment:'+replayColors[entry.mode]+'">'+esc(entry.label)+'</span><strong>'+esc(replayDuration(entry.time))+'</strong></li>').join('')+'</ol>':'<p class="hint">No recorded activity in this hour.</p>';
  };
  buttons.forEach((button,i)=>button.onclick=()=>show(i));
  const initial=Math.max(0,Math.min(hours.length-1,Math.floor(Number(minute||0)/60)));
